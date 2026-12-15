@@ -265,10 +265,12 @@ def _merge_records(*record_sets):
 def _resolve_gmv_roi_cols(raw, h_i, end_i, cm, spend_i):
     """每个数据段独立识别 GMV/ROI 列，防止同一 sheet 中表头位置变化或错位。"""
     gmv_names = [
+        "24h成交额",
         "24h_gmv", "24h-gmv", "24hgmv", "gmv24", "gmv_24h",
         "24h-gmvroi", "24h_gmvroi", "24h GMV",
     ]
     roi_names = [
+        "24h成交额ROI",
         "24h-gmvroi", "24h_gmvroi", "24h_roi", "24hroi", "roi24",
         "sess-gmvroi", "sess_gmvroi", "session_gmvroi", "商业roi",
     ]
@@ -336,8 +338,8 @@ def _resolve_gmv_roi_cols(raw, h_i, end_i, cm, spend_i):
     if best and best["median_err"] <= 0.08:
         return best["gmv_i"], best["roi_i"], best
 
-    gmv_i = _find_col(cm, ["24h_gmv", "24h-gmv", "24hgmv", "gmv24"])
-    roi_i = _find_col(cm, ["24h-gmvroi", "24h_gmvroi", "24h_roi", "sess-gmvroi"])
+    gmv_i = _find_col(cm, ["24h成交额", "24h_gmv", "24h-gmv", "24hgmv", "gmv24"])
+    roi_i = _find_col(cm, ["24h成交额ROI", "24h-gmvroi", "24h_gmvroi", "24h_roi", "sess-gmvroi"])
     return gmv_i, roi_i, None
 
 def _load_xlsx_sheet(path, sheet_name):
@@ -363,11 +365,13 @@ def _load_xlsx_sheet(path, sheet_name):
         "dau(session_dau)":            ["session_dau", "会员DAU", "site_mbr_uv"],
         "dac(24h_dac/session_dac)":    ["24h_dac", "session_dac", "dac", "DAC"],
         "dac_cost":                    ["dac成本", "DAC成本", "24hdac成本", "24h_dac成本"],
-        "roi(24h/sess gmvroi)":        ["24h-gmvroi", "24h_gmvroi", "24hgmvroi", "sess-gmvroi"],
-        "gmv(24h_gmv/shifted)":        ["24h_gmv", "24h-gmv", "24hgmv", "24h-gmvroi", "24h_gmvroi"],
+        "roi(24h/sess gmvroi)":        ["24h成交额ROI", "24h-gmvroi", "24h_gmvroi", "24hgmvroi", "sess-gmvroi"],
+        "gmv(24h_gmv/shifted)":        ["24h成交额", "24h_gmv", "24h-gmv", "24hgmv", "24h-gmvroi", "24h_gmvroi"],
     }
 
     all_records = []
+    seen_rows = set()
+    duplicate_count = 0
     warnings = []
     sec_stats = []  # [(sec_i, h_i, parsed, contaminated, missing)]
 
@@ -423,6 +427,12 @@ def _load_xlsx_sheet(path, sheet_name):
                 ds_raw = str(row.iloc[0]).strip().split(".")[0]
                 if not ds_raw.isdigit() or len(ds_raw) != 8:
                     continue
+
+                signature = (tuple(cols), tuple(str(value).strip() for value in row.tolist()))
+                if signature in seen_rows:
+                    duplicate_count += 1
+                    continue
+                seen_rows.add(signature)
 
                 # ★ 校验3：字段污染检测
                 # 检查 name 字段是否是表头关键词（说明这行是混入的字段行）
@@ -500,6 +510,8 @@ def _load_xlsx_sheet(path, sheet_name):
                 detail = ", ".join(f"段#{s[0]}={s[2]}行" for s in outliers)
                 print(f"  ⚠️  段行数偏低(中位数={median}): {detail}")
 
+    if duplicate_count:
+        print(f"  剔除 {duplicate_count} 行完全重复数据（保留不同国家明细）")
     print(f"加载 {len(all_records)} 行数据")
     return all_records
 
@@ -599,6 +611,10 @@ def _apply_moloco_local_spend(records, source_path=None):
     unmatched = 0
     for key, group in rows_by_key.items():
         item = lookup.get(key)
+        if item is not None:
+            for record in group:
+                if not record.get("name"):
+                    record["name"] = item["name"]
         primary = max(group, key=lambda row: float(row.get("rebate_spend") or 0))
         group_gmv = sum(float(row.get("gmv") or 0) for row in group)
         for record in group:

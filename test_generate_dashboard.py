@@ -1,4 +1,5 @@
 import io
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,6 +21,56 @@ class Source:
 
 
 class DataSourceTests(unittest.TestCase):
+    def test_blank_name_spend_row_uses_matched_campaign_name(self):
+        records = [
+            {'ds': '20261213', 'cid': 'a', 'name': name, 'source_sheet': '最新',
+             'spend': cost, 'gmv': gmv, 'rebate_spend': cost}
+            for name, cost, gmv in [('AliExpress_rmkt', 0, 500), ('', 100, 0)]
+        ]
+        cached = ('date_local,campaign_id,campaign_name,country,spend_usd\n'
+                  '2026-12-13,a,AliExpress_rmkt,GB,120\n')
+        with patch.object(Path, 'open', return_value=io.StringIO(cached)):
+            result = dashboard._apply_moloco_local_spend(records, 'test.csv')
+        result = [row for row in result if not dashboard.is_other_channel(row['name'])]
+        self.assertEqual(sum(row['spend'] for row in result), 120)
+        self.assertEqual(sum(row['gmv'] for row in result), 500)
+
+    def test_exact_duplicates_removed_but_country_detail_preserved(self):
+        import pandas as pd
+
+        header = ['ds', 'campaign_id', 'campaign_name', 'cost',
+                  '24h成交额', '24h成交额ROI', '国家DSP']
+        gb = [20261213, 'a', 'AliExpress_rmkt', 100, 500, 5, 'GB']
+        fr = [20261213, 'a', 'AliExpress_rmkt', 100, 500, 5, 'FR']
+        raw = pd.DataFrame([header, gb, header, gb, fr])
+        with patch.object(pd, 'read_excel', return_value=raw):
+            records = dashboard._load_xlsx_sheet(Path('detail.xlsx'), '最新')
+        self.assertEqual(len(records), 2)
+        self.assertEqual({row['geo'] for row in records}, {'GB', 'FR'})
+        self.assertEqual(sum(row['gmv'] for row in records), 1000)
+
+    def test_chinese_24h_headers_do_not_use_session_metrics(self):
+        from openpyxl import Workbook
+
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = 'Moloco分campaign明细'
+        sheet.append(['ds', 'campaign_id', 'campaign_name', 'cost',
+                      '24h成交额', '24h成交额ROI', 'DAC', 'DAC成本',
+                      'site_mbr_uv', 'Session成交额', 'SessionROI'])
+        for index in range(3):
+            sheet.append([20261213, str(index), 'AliExpress_rmkt_android_app_GB',
+                          80, 400, 5, 20, 4, 1000, 800, 10])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'detail.xlsx'
+            workbook.save(path)
+            records = dashboard._load_xlsx(path)
+        self.assertEqual(len(records), 3)
+        self.assertEqual([row['gmv'] for row in records], [400, 400, 400])
+        self.assertEqual([row['roi'] for row in records], [5, 5, 5])
+        self.assertEqual([row['dac'] for row in records], [20, 20, 20])
+        self.assertEqual([row['dau'] for row in records], [1000, 1000, 1000])
+
     def load_sources(self, master_modified, detail_modified):
         master = Source('master.xlsx', master_modified)
         detail = Source('detail.xlsx', detail_modified)
