@@ -21,6 +21,16 @@ class Source:
 
 
 class DataSourceTests(unittest.TestCase):
+    def test_stale_spend_snapshot_rejected_before_mutating_rows(self):
+        records = [{'ds': '20261216', 'cid': 'a', 'name': 'AliExpress_rmkt',
+                    'source_sheet': '最新', 'spend': 100, 'gmv': 800}]
+        cached = ('date_local,campaign_id,campaign_name,country,spend_usd\n'
+                  '2026-12-14,a,AliExpress_rmkt,GB,120\n')
+        with patch.object(Path, 'open', return_value=io.StringIO(cached)):
+            with self.assertRaisesRegex(ValueError, '20261216'):
+                dashboard._apply_moloco_local_spend(records, 'test.csv')
+        self.assertEqual(records[0]['spend'], 100)
+
     def test_blank_name_spend_row_uses_matched_campaign_name(self):
         records = [
             {'ds': '20261213', 'cid': 'a', 'name': name, 'source_sheet': '最新',

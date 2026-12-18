@@ -569,8 +569,7 @@ def _apply_moloco_local_spend(records, source_path=None):
             reverse=True,
         )
         if not candidates:
-            print("  [警告] 未找到 Moloco local-date 消耗文件，首页无法切换为实际消耗")
-            return records
+            raise FileNotFoundError("未找到 Moloco local-date 实际消耗文件，已停止生成，避免发布错误消耗")
         source_path = candidates[0]
     else:
         source_path = Path(source_path)
@@ -589,6 +588,14 @@ def _apply_moloco_local_spend(records, source_path=None):
                 item["spend"] += spend
                 item["name"] = str(row.get("campaign_name") or item["name"])
                 item["geo"] = str(row.get("country") or item["geo"])
+
+    latest_client = max((str(row.get("ds") or "") for row in sheet_rows), default="")
+    latest_spend = max((date for date, _ in lookup), default="")
+    if latest_client > latest_spend:
+        raise ValueError(
+            f"Moloco local-date 消耗仅至 {latest_spend or '无数据'}，"
+            f"客户数据已至 {latest_client}；已停止生成，请先刷新实际消耗"
+        )
 
     # The downloaded sheet can split one campaign into several conversion-country rows.
     # Preserve every row's GMV/DAC, but assign Moloco spend once per local-date campaign.
