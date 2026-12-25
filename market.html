@@ -153,7 +153,12 @@
 <script>
 const marketView = (() => {
   const el = id => document.getElementById('mk-'+id);
-  const rows = JSON.parse(document.getElementById('market-data').textContent);
+  const dataset = document.getElementById('market-data');
+  if (!dataset) {
+    location.replace('index.html#market');
+    return;
+  }
+  const rows = JSON.parse(dataset.textContent);
   const reports = [...new Set(rows.map(r => r.ds))].sort();
   const dates = [];
   if (reports.length) {

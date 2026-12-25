@@ -73,7 +73,31 @@ def load_forecast_srcdoc():
         page = FORECAST_PAGE.read_text(encoding="utf-8")
         embedded_style = """
 <style id="embedded-dashboard-style">
-  html,body{background:#f1f5f9!important}
+  :root{--blue:#4c46d8;--ink:#19273d;--muted:#586b82;--border:#dfe5ef}
+  html,body{background:#f4f6fa!important;min-height:0}
+  .filterbar{padding:0;border:0;background:none}
+  .kpis{gap:0;background:white;border:1px solid var(--border);border-radius:8px;padding:15px 0}
+  .kpi{border:0;min-height:0;padding:0 16px;border-radius:0}
+  .kpi+.kpi{border-left:1px solid var(--border)}
+  .kpi-note{margin-top:3px}
+  .table-head{align-items:center;padding:10px 14px}
+  .table-head h3{margin-right:auto}
+  .table-head input{border-radius:6px;padding:6px 9px;font-size:12px;border:1px solid #cfd8e6}
+  .download{border:1px solid var(--border);width:32px;height:32px;border-radius:6px;cursor:pointer;background:white}
+  .download:before{display:block;content:"";background:var(--blue);width:16px;height:16px;margin:auto;mask:url(https://cdn.jsdelivr.net/npm/lucide-static@0.468.0/icons/download.svg) center/contain no-repeat}
+  .download:disabled{opacity:.4}
+  .table-scroll{max-height:370px}
+  .table-scroll table{font-size:13px;border-collapse:separate;border-spacing:0}
+  .table-scroll :is(th,td){padding:9px 10px}
+  .table-scroll :is(th,td):nth-child(4){max-width:230px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .table-scroll :is(th,td):nth-child(2){position:sticky;left:0;background:#f5f7ff;font-weight:600}
+  .table-scroll :is(th,td):nth-child(3):not(.num){position:sticky;left:58px;background:#f5f7ff}
+  .table-scroll :is(th,td):nth-child(2){min-width:58px}
+  #countryTable td:nth-child(6),#campaignTable td:nth-child(7),#dacTable td:nth-child(9){color:var(--blue);font-weight:600}
+  .no-matches{text-align:center;padding:24px;color:var(--muted)}
+  .section-title h2{font-size:16px}
+  .chart{min-height:0}
+  .section{margin-top:20px}
   .topbar{display:none!important}
   .page{width:100%!important;max-width:none!important;padding:0 0 48px!important}
 </style>
@@ -121,6 +145,9 @@ def classify(name, geo=None):
     if "欧洲本地" in name: return ("project", "欧洲本地")
     if re.search(r'Synapse[_\s]+全托', name, re.IGNORECASE):
         return ("project", "Synapse_全托")
+    # A purchase objective immediately after "app" does not identify a country.
+    if re.search(r'android[_\s]app[_\s]purchase(?:[_\s]|$)', name, re.IGNORECASE):
+        return ("country", "多国未拆分")
     m = re.search(r'[Aa]ndroid[_\s][Aa]pp[_\s]([A-Z]{1,5}(?:/[A-Z]{1,5})?)', name, re.IGNORECASE)
     if m: return ("country", normalize_country_label(m.group(1)))
     m = re.search(r'全托[_\s]([A-Z]{1,5})(?:[_\s]|$)', name, re.IGNORECASE)
@@ -1278,7 +1305,9 @@ def aggregate(records, dates):
                         suffix = camp_key.split(":", 1)[-1][-6:]
                         camp_label = f"{camp_label} ({suffix})"
                     used_labels.add(camp_label)
-                    data = {"spend": spend_list, "roi": roi_list}
+                    data = {"spend": spend_list, "roi": roi_list,
+                            "cid": camp_key[4:] if camp_key.startswith("cid:") else "",
+                            "gmv": [round(ds_map.get(d, {}).get("gmv", 0), 2) for d in dates]}
                     if any(v is not None for v in rebate_roi_list):
                         data["rebate_roi"] = rebate_roi_list
                     gcamps[camp_label] = data
@@ -1524,6 +1553,7 @@ def build_data(records):
                 r2,g2,b2 = PALETTE[i % len(PALETTE)]
                 bc,lc = rgb(r2,g2,b2,0.7), rgb(r2,g2,b2,1)
                 bars.append({"label":lbl,"data":d["spend"],"backgroundColor":bc,
+                             "campaignId": d["cid"], "gmv": d["gmv"],
                              "borderColor":lc,"borderWidth":1,"yAxisID":"ySpend",
                              "type":"bar","stack":"spend"})
                 line_ds = {"label":lbl,"data":d["roi"],"borderColor":lc,
@@ -1719,6 +1749,8 @@ def generate_html(data_json, all_signals_json, dac_json, dau_cost_json, rebate_j
     market_data = load_market_data(DOWNLOADS, Path(OUTPUT_FILE))
     market_json = json.dumps(market_data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).replace("<", "\\u003c")
     market_panel = (REPO_DIR / "market.html").read_text(encoding="utf-8")
+    dashboard_css = (REPO_DIR / "dashboard.css").read_text(encoding="utf-8")
+    dashboard_js = (REPO_DIR / "dashboard.js").read_text(encoding="utf-8")
     return f"""<!DOCTYPE html>
 <html lang="zh">
 <head>
@@ -1728,109 +1760,7 @@ def generate_html(data_json, all_signals_json, dac_json, dau_cost_json, rebate_j
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>
 <style>
-*{{box-sizing:border-box;margin:0;padding:0}}
-body{{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f1f5f9;color:#1e293b;min-height:100vh}}
-.header{{background:linear-gradient(135deg,#1e293b,#334155);color:#fff;padding:18px 32px;display:flex;justify-content:space-between;align-items:center}}
-.header h1{{font-size:19px;font-weight:700}}
-.header .meta{{font-size:12px;opacity:.6}}
-.topbar{{background:#fff;border-bottom:1px solid #e2e8f0;padding:0 32px;display:flex;align-items:center;overflow-x:auto}}
-.tab{{padding:13px 22px;cursor:pointer;font-size:14px;font-weight:500;border-bottom:3px solid transparent;color:#64748b;transition:all .15s;white-space:nowrap}}
-.tab.active{{border-bottom-color:#4f46e5;color:#4f46e5}}
-.tab:hover{{color:#4f46e5}}
-.period-bar{{margin-left:auto;display:flex;gap:6px;padding:8px 0;flex-shrink:0}}
-.pbtn{{padding:5px 14px;border-radius:99px;border:1.5px solid #e2e8f0;background:#fff;font-size:13px;cursor:pointer;color:#64748b;transition:all .15s}}
-.pbtn.active{{border-color:#4f46e5;background:#4f46e5;color:#fff}}
-.date-range-bar{{display:flex;align-items:center;gap:6px;margin-left:6px;padding-left:10px;border-left:1px solid #e2e8f0}}
-.date-input{{height:30px;border:1.5px solid #e2e8f0;border-radius:8px;padding:4px 8px;font-size:12px;color:#334155;background:#fff}}
-.date-input:focus{{outline:none;border-color:#4f46e5;box-shadow:0 0 0 2px rgba(79,70,229,.12)}}
-.range-sep{{font-size:12px;color:#94a3b8}}
-.spbtn{{padding:4px 12px;border-radius:99px;border:1.5px solid #e2e8f0;background:#fff;font-size:12px;cursor:pointer;color:#64748b;transition:all .15s}}
-.spbtn.active{{border-color:#0891b2;background:#0891b2;color:#fff}}
-.panel{{display:none;padding:24px 32px}}
-.panel.active{{display:block}}
-.forecast-frame{{display:block;width:100%;min-height:1200px;border:0;background:#f1f5f9}}
-.section-title{{font-size:15px;font-weight:600;margin-bottom:14px;color:#0f172a;display:flex;align-items:center;gap:8px}}
-/* ── KPI bar ── */
-.kpi-bar{{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:14px;margin-bottom:28px}}
-.kpi{{background:#fff;border-radius:12px;padding:16px 20px;border:1px solid #e2e8f0;box-shadow:0 1px 3px rgba(0,0,0,.06)}}
-.kpi .k-label{{font-size:12px;color:#64748b;margin-bottom:4px}}
-.kpi .k-val{{font-size:24px;font-weight:800;color:#0f172a}}
-.kpi .k-sub{{font-size:12px;margin-top:3px}}
-.kpi.red .k-val{{color:#dc2626}} .kpi.green .k-val{{color:#059669}}
-.kpi.amber .k-val{{color:#d97706}}
-/* ── Signal cards ── */
-.sig-grid{{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-bottom:28px}}
-@media(max-width:900px){{.sig-grid{{grid-template-columns:1fr}}}}
-.sig-col-title{{font-size:14px;font-weight:700;margin-bottom:12px;display:flex;align-items:center;gap:6px}}
-.sig-list{{display:flex;flex-direction:column;gap:10px}}
-.sig-card{{background:#fff;border-radius:10px;padding:14px 16px;border:1px solid #e2e8f0;
-           border-left:4px solid #e2e8f0;box-shadow:0 1px 3px rgba(0,0,0,.06);
-           transition:box-shadow .15s}}
-.sig-card:hover{{box-shadow:0 3px 10px rgba(0,0,0,.1)}}
-.sig-card.critical{{border-left-color:#dc2626}}
-.sig-card.warning{{border-left-color:#f59e0b}}
-.sig-card.anomaly{{border-left-color:#7c3aed}}
-.sig-card.opportunity{{border-left-color:#059669}}
-.sig-top{{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:6px}}
-.sig-name{{font-size:14px;font-weight:700;color:#0f172a}}
-.sig-tag{{font-size:11px;padding:2px 8px;border-radius:99px;font-weight:600;white-space:nowrap}}
-.tag-critical{{background:#fee2e2;color:#b91c1c}}
-.tag-warning{{background:#fef3c7;color:#b45309}}
-.tag-anomaly{{background:#ede9fe;color:#6d28d9}}
-.tag-opportunity{{background:#d1fae5;color:#065f46}}
-.sig-meta{{display:flex;gap:14px;font-size:12px;color:#64748b;margin-bottom:6px;flex-wrap:wrap}}
-.sig-meta span{{display:flex;align-items:center;gap:3px}}
-.roi-arrow{{font-size:13px;font-weight:700}}
-.arrow-up{{color:#059669}} .arrow-down{{color:#dc2626}} .arrow-warn{{color:#7c3aed}}
-.sig-action{{font-size:12px;color:#475569;background:#f8fafc;border-radius:6px;padding:6px 10px;border:1px solid #e2e8f0}}
-.sig-badge-camp{{font-size:10px;background:#f1f5f9;color:#64748b;padding:1px 6px;border-radius:4px;margin-left:4px;font-weight:500}}
-/* ── 时间说明 ── */
-.period-note{{font-size:12px;color:#94a3b8;margin-bottom:20px}}
-/* ── 通用卡片 & 图表 ── */
-.cards{{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:20px}}
-.card{{background:#fff;border-radius:10px;padding:12px 16px;min-width:120px;box-shadow:0 1px 3px rgba(0,0,0,.07);border:1px solid #e2e8f0;cursor:pointer;transition:all .15s}}
-.card:hover{{border-color:#a5b4fc;box-shadow:0 2px 8px rgba(99,102,241,.15)}}
-.card.selected{{border-color:#4f46e5;background:#ede9fe}}
-.card .name{{font-size:12px;color:#64748b;margin-bottom:3px}}
-.card .spend{{font-size:16px;font-weight:700;color:#0f172a}}
-.card .roi{{font-size:12px;color:#6366f1;margin-top:2px;font-weight:500}}
-.chart-box{{background:#fff;border-radius:12px;padding:22px;box-shadow:0 1px 3px rgba(0,0,0,.07);border:1px solid #e2e8f0;margin-bottom:22px}}
-.chart-hd{{font-size:13px;font-weight:600;color:#374151;margin-bottom:14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}}
-.badge{{font-size:11px;background:#ede9fe;color:#4f46e5;padding:2px 8px;border-radius:99px;font-weight:500;white-space:nowrap}}
-canvas{{max-height:340px}}
-.note{{font-size:11px;color:#94a3b8;margin-top:6px}}
-.clear-btn{{font-size:12px;color:#6366f1;cursor:pointer;text-decoration:underline}}
-.empty-hint{{color:#94a3b8;font-size:14px;padding:40px;text-align:center;background:#fff;border-radius:12px;border:1px dashed #e2e8f0}}
-.table-wrap{{overflow:auto;background:#fff;border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.07);margin-bottom:22px}}
-.metric-table{{width:100%;border-collapse:collapse;font-size:12px;min-width:760px}}
-.metric-table th,.metric-table td{{padding:9px 10px;border-bottom:1px solid #e2e8f0;text-align:right;white-space:nowrap}}
-.metric-table th:first-child,.metric-table td:first-child{{text-align:left;position:sticky;left:0;background:#fff;z-index:1;max-width:360px;overflow:hidden;text-overflow:ellipsis}}
-.metric-table thead th{{background:#f8fafc;color:#475569;font-weight:700}}
-.metric-table thead th:first-child{{background:#f8fafc;z-index:2}}
-.metric-table tbody tr.monitor-row{{cursor:pointer}}
-.metric-table tbody tr.monitor-row:hover td{{background:#f8fafc}}
-.metric-table tbody tr.monitor-row.selected td{{background:#eef2ff;color:#312e81}}
-.metric-table tbody tr.monitor-row.selected td:first-child{{background:#eef2ff}}
-.rebate-scope{{font-size:12px;color:#64748b;margin:-6px 0 16px}}
-.rebate-table-title{{font-size:13px;font-weight:700;color:#334155;margin:4px 0 10px}}
-.group-chips{{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px}}
-.chip{{padding:6px 14px;border-radius:99px;border:1.5px solid #e2e8f0;background:#fff;font-size:13px;font-weight:500;cursor:pointer;color:#475569;transition:all .15s}}
-.chip:hover{{border-color:#a5b4fc;color:#4f46e5}}
-.chip.selected{{border-color:#4f46e5;background:#4f46e5;color:#fff}}
-.chip.proj{{border-color:#fecaca}}
-.chip.proj.selected{{background:#dc2626;border-color:#dc2626;color:#fff}}
-/* ── 视图控件：指标切换 + 全选/清空 ── */
-.view-controls{{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:14px}}
-.ctrl-grp{{display:flex;align-items:center;gap:7px}}
-.ctrl-lbl{{font-size:12px;color:#64748b;font-weight:600}}
-.seg{{display:inline-flex;border:1.5px solid #e2e8f0;border-radius:8px;overflow:hidden}}
-.seg button{{border:none;background:#fff;padding:6px 16px;font-size:13px;font-weight:600;color:#475569;cursor:pointer;transition:all .15s}}
-.seg button + button{{border-left:1.5px solid #e2e8f0}}
-.seg button:hover{{color:#4f46e5}}
-.seg button.active{{background:#4f46e5;color:#fff}}
-.mini-btn{{border:1.5px solid #e2e8f0;background:#fff;border-radius:8px;padding:6px 13px;font-size:13px;font-weight:600;color:#475569;cursor:pointer;transition:all .15s}}
-.mini-btn:hover{{border-color:#a5b4fc;color:#4f46e5}}
-.no-signals{{color:#94a3b8;font-size:13px;padding:20px;text-align:center;background:#f8fafc;border-radius:10px;border:1px dashed #e2e8f0}}
+{dashboard_css}
 </style>
 </head>
 <body>
@@ -1888,23 +1818,24 @@ canvas{{max-height:340px}}
 </div>
 
 <div class="topbar">
-  <div class="tab active" onclick="switchTab('home')">首页</div>
+  <button type="button" class="tab active" onclick="switchTab('home')">首页</button>
   <button type="button" class="tab" onclick="switchTab('market')">大盘监测</button>
-  <div class="tab" onclick="switchTab('project')">项目视图</div>
-  <div class="tab" onclick="switchTab('country')">国家视图</div>
-  <div class="tab" onclick="switchTab('dau')">DAU成本</div>
-  <div class="tab" onclick="switchTab('dac')">DAC成本</div>
-  <div class="tab" onclick="switchTab('rebate')">返点后监测</div>
-  <div class="tab" onclick="switchTab('forecast')">ROI预测</div>
+  <button type="button" class="tab" onclick="switchTab('project')">项目视图</button>
+  <button type="button" class="tab" onclick="switchTab('country')">国家视图</button>
+  <button type="button" class="tab" onclick="switchTab('dau')">DAU 成本</button>
+  <button type="button" class="tab" onclick="switchTab('dac')">DAC 成本</button>
+  <button type="button" class="tab" onclick="switchTab('rebate')">返点后监测</button>
+  <button type="button" class="tab" onclick="switchTab('forecast')">ROI 预测</button>
   <div class="period-bar">
+    <button class="pbtn" data-period="3" onclick="setPeriod(3)">过去 3 天</button>
     <button class="pbtn" data-period="7" onclick="setPeriod(7)">过去 7 天</button>
     <button class="pbtn active" data-period="14" onclick="setPeriod(14)">过去 14 天</button>
     <button class="pbtn" data-period="30" onclick="setPeriod(30)">过去 30 天</button>
     <button class="pbtn" data-period="all" onclick="setPeriod('all')">全部</button>
     <div class="date-range-bar">
-      <input id="date-start" class="date-input" type="date" onchange="setCustomDateRange()">
+      <input id="date-start" aria-label="开始日期" class="date-input" type="date" onchange="setCustomDateRange()">
       <span class="range-sep">至</span>
-      <input id="date-end" class="date-input" type="date" onchange="setCustomDateRange()">
+      <input id="date-end" aria-label="结束日期" class="date-input" type="date" onchange="setCustomDateRange()">
     </div>
   </div>
 </div>
@@ -1912,169 +1843,16 @@ canvas{{max-height:340px}}
 {MARKET_MARKER}{market_json}</script>
 {market_panel}
 
-<!-- ══ 首页 ══ -->
-<div id="panel-home" class="panel active">
-  <div id="kpi-bar" class="kpi-bar"></div>
-  <div class="chart-box">
-    <div class="chart-hd">整体平台消耗（柱）& ROI（线）趋势
-      <span class="badge">左轴: Moloco local date消耗 · 右轴: 未抵扣ROI</span></div>
-    <canvas id="platformRoiChart"></canvas>
-    <div class="note">整体平台维度：消耗取Moloco local date实际值；ROI = Σ24h_gmv / Σ实际消耗。抵扣后cost仅用于返点后监测。</div>
-  </div>
-  <div style="display:flex;align-items:center;gap:8px;margin-bottom:14px;flex-wrap:wrap">
-    <span style="font-size:13px;color:#64748b;font-weight:500">信号对比：</span>
-    <button class="spbtn" onclick="setSigPeriod(1)">对比昨天</button>
-    <button class="spbtn" onclick="setSigPeriod(3)">对比最近3天</button>
-    <button class="spbtn active" onclick="setSigPeriod(7)">对比最近7天</button>
-    <span class="period-note" id="period-note" style="margin:0;font-size:12px"></span>
-  </div>
-  <div class="sig-grid">
-    <div>
-      <div class="sig-col-title">⚠️ 需要关注 &amp; 优化</div>
-      <div id="sig-issues" class="sig-list"></div>
-    </div>
-    <div>
-      <div class="sig-col-title">📈 建议放量</div>
-      <div id="sig-opps" class="sig-list"></div>
-    </div>
-  </div>
-  <div>
-    <div class="sig-col-title">⚡ 异常波动</div>
-    <div id="sig-anomalies" class="sig-list" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:10px"></div>
-  </div>
-</div>
-
-<!-- ══ 项目面板 ══ -->
-<div id="panel-project" class="panel">
-  <div class="section-title">
-    项目汇总
-    <span id="clear-project" class="clear-btn" style="display:none" onclick="selectProject(null)">✕ 清除筛选</span>
-  </div>
-  <div id="proj-cards" class="cards"></div>
-  <div class="chart-box">
-    <div class="chart-hd" id="proj-chart-title">项目日消耗（柱）& ROI（线）<span class="badge">左轴: 消耗 USD · 右轴: ROI</span></div>
-    <canvas id="projChart"></canvas>
-    <div class="note">点击项目卡片单独查看；再次点击或点 ✕ 取消筛选</div>
-  </div>
-  <div class="section-title">
-    项目内 Campaign 趋势
-  </div>
-  <div class="view-controls">
-    <div class="ctrl-grp"><span class="ctrl-lbl">指标</span>
-      <div class="seg camp-metric" id="project-camp-metric">
-        <button data-metric="both" onclick="setCampMetric('both')">消耗+ROI</button>
-        <button data-metric="spend" onclick="setCampMetric('spend')">消耗</button>
-        <button data-metric="roi" onclick="setCampMetric('roi')">ROI</button>
-      </div>
-    </div>
-  </div>
-  <div id="project-camp-chart-area">
-    <div class="empty-hint">👆 点击上方项目卡片，查看该项目下的 Campaign 趋势</div>
-  </div>
-</div>
-
-<!-- ══ 国家面板 ══ -->
-<div id="panel-country" class="panel">
-  <div class="section-title">
-    国家汇总
-    <span id="clear-country" class="clear-btn" style="display:none" onclick="selectCountry(null)">✕ 清除筛选</span>
-  </div>
-  <div id="country-cards" class="cards"></div>
-  <div class="chart-box">
-    <div class="chart-hd" id="country-chart-title">国家日消耗（柱堆叠）& ROI（线）<span class="badge">左轴: 消耗 USD · 右轴: ROI</span></div>
-    <canvas id="countryChart"></canvas>
-    <div class="note">点击国家卡片单独查看；再次点击或点 ✕ 取消筛选</div>
-  </div>
-  <div class="section-title">
-    国家内 Campaign 趋势
-  </div>
-  <div class="view-controls">
-    <div class="ctrl-grp"><span class="ctrl-lbl">指标</span>
-      <div class="seg camp-metric" id="country-camp-metric">
-        <button data-metric="both" onclick="setCampMetric('both')">消耗+ROI</button>
-        <button data-metric="spend" onclick="setCampMetric('spend')">消耗</button>
-        <button data-metric="roi" onclick="setCampMetric('roi')">ROI</button>
-      </div>
-    </div>
-  </div>
-  <div id="country-camp-chart-area">
-    <div class="empty-hint">👆 点击上方国家卡片，查看该国家下的 Campaign 趋势</div>
-  </div>
-</div>
-
-<!-- ══ DAU成本 面板 ══ -->
-<div id="panel-dau" class="panel">
-  <div class="section-title">
-    各国家 / 项目 DAU成本（当前日期范围）
-    <span id="clear-dau-country" class="clear-btn" style="display:none" onclick="selectDauCountry(null)">✕ 清除</span>
-  </div>
-  <div class="note" style="margin:-8px 0 16px">DAU成本 = Σcost / Σsession_dau；跟随顶部日期筛选。</div>
-  <div id="dau-country-cards" class="cards"></div>
-  <div id="dau-chart-area">
-    <div class="empty-hint">👆 点击国家 / 项目卡片，查看 DAU成本日趋势和 Campaign 分天明细</div>
-  </div>
-</div>
-
-<!-- ══ DAC成本 面板 ══ -->
-<div id="panel-dac" class="panel">
-  <div style="display:flex;align-items:center;gap:8px;margin-bottom:16px;flex-wrap:wrap">
-    <span style="font-size:13px;color:#64748b;font-weight:500">数据窗口：</span>
-    <button class="spbtn active" id="dac-btn-3"  onclick="setDacPeriod(3)">近3天</button>
-    <button class="spbtn"        id="dac-btn-7"  onclick="setDacPeriod(7)">近7天</button>
-    <button class="spbtn"        id="dac-btn-14" onclick="setDacPeriod(14)">近14天</button>
-    <span style="font-size:12px;color:#94a3b8;margin-left:4px">数据源：最新 sheet · dac成本字段（24h_dac口径）</span>
-  </div>
-  <div class="section-title">
-    各国 DAC成本（窗口合计）
-    <span id="clear-dac-country" class="clear-btn" style="display:none" onclick="selectDacCountry(null)">✕ 清除</span>
-  </div>
-  <div id="dac-country-cards" class="cards"></div>
-  <div id="dac-chart-area">
-    <div class="empty-hint">👆 点击国家 / 项目卡片，查看日趋势和 Campaign 明细</div>
-  </div>
-
-  <div class="section-title" style="margin-top:32px">
-    DAC 专项（campaign name 含「DAC专项」）
-    <span id="clear-dac-special" class="clear-btn" style="display:none" onclick="selectDacSpecial(null)">✕ 清除</span>
-  </div>
-  <div id="dac-special-cards" class="cards"></div>
-  <div id="dac-special-chart-area">
-    <div class="empty-hint">👆 点击「整体」或单个 campaign 卡片，查看 DAC数 / 花费 / DAC成本 / 24H GMV / ROI 分天趋势</div>
-  </div>
-</div>
-
-<!-- ══ 返点后效果监测 面板 ══ -->
-<div id="panel-rebate" class="panel">
-  <div class="section-title">返点后效果监测</div>
-  <div id="rebate-range-note" class="rebate-scope">2026-08-14 起 · 支出口径：costdsp返点后</div>
-  <div id="rebate-kpis" class="kpi-bar"></div>
-
-  <div class="chart-box">
-    <div class="chart-hd">平台返点后支出（柱）& ROI（线）
-      <span class="badge">ROI = Σ24h_gmv / Σcostdsp返点后</span></div>
-    <canvas id="rebatePlatformChart"></canvas>
-  </div>
-
-  <div class="section-title">分国家返点后 ROI</div>
-  <div id="rebate-country-cards" class="cards"></div>
-  <div id="rebate-country-chart-area"></div>
-
-  <div class="section-title">分 Campaign 返点后 ROI</div>
-  <div id="rebate-campaign-chart-area"></div>
-  <div class="rebate-table-title">Campaign 汇总（按返点后支出降序）</div>
-  <div id="rebate-campaign-table"></div>
-
-  <div class="section-title" style="margin-top:30px">DAC Campaign 返点后 DAC成本</div>
-  <div id="rebate-dac-chart-area"></div>
-  <div class="rebate-table-title">DAC Campaign 汇总（DAC成本 = Σcostdsp返点后 / Σ24h_dac）</div>
-  <div id="rebate-dac-table"></div>
-</div>
-
-<!-- ══ ROI预测 面板 ══ -->
+<main id="panel-home" class="panel active"></main>
+<main id="panel-project" class="panel"></main>
+<main id="panel-country" class="panel"></main>
+<main id="panel-dau" class="panel"></main>
+<main id="panel-dac" class="panel"></main>
+<main id="panel-rebate" class="panel"></main>
 <div id="panel-forecast" class="panel">
-  <div class="rebate-scope">已恢复更新：根据最新客户24H ROI与平台D1信号，自动校正国家和Campaign预测。</div>
+  <div class="dash-head"><h2>ROI 与 DAC 成本预测</h2><span id="forecast-date"></span></div>
   <iframe id="forecast-frame" class="forecast-frame" title="阿里24H ROI与DAC成本预测"
-    srcdoc="{forecast_srcdoc}" onload="resizeForecastFrame()"></iframe>
+    srcdoc="{forecast_srcdoc}"></iframe>
 </div>
 
 <script>
@@ -2084,31 +1862,8 @@ const DAC_DATA    = {dac_json};
 const DAU_COST_DATA = {dau_cost_json};
 const REBATE_DATA = {rebate_json};
 
-const DAC_PALETTE = [
-  [59,130,246],[245,158,11],[139,92,246],[236,72,153],[20,184,166],
-  [249,115,22],[132,204,22],[6,182,212],[168,85,247],[34,197,94],
-  [234,179,8],[239,68,68],[14,165,233],[251,191,36],[16,185,129],[100,116,139],
-];
-
-let period     = 14;
-let sigPeriod  = 7;  // 信号对比窗口: 1 / 3 / 7
-let dacPeriod      = 3;
-let activeTab      = "home";
-let selProject     = null;
-let selCountry     = null;
-let campMetric     = "both";
-let selDauCountry  = null;
-let selDacCountry  = null;
-let selDacSpecial  = null;
-let selRebateCountry = null;
-let selRebateCampaign = null;
-let selRebateDac = null;
-
-let platformChart=null, projChart=null, countryChart=null, projectCampChart=null, countryCampChart=null;
-let dauTrendChart=null, dauCampChart=null;
-let dacTrendChart=null, dacCampChart=null;
-let dacSpecSpendChart=null, dacSpecCostChart=null, dacSpecRoiChart=null;
-let rebatePlatformChart=null, rebateCountryChart=null, rebateCampaignChart=null, rebateDacChart=null;
+let period = 14;
+let activeTab = "home";
 
 if (typeof ChartDataLabels !== "undefined") Chart.register(ChartDataLabels);
 
@@ -2145,10 +1900,7 @@ function updatePeriodButtons() {{
   document.querySelectorAll(".pbtn").forEach(b => {{
     b.classList.toggle("active", String(b.dataset.period) === String(period));
   }});
-  [3, 7, 14].forEach(d => {{
-    const btn = document.getElementById("dac-btn-" + d);
-    if (btn) btn.classList.toggle("active", String(period) === String(d));
-  }});
+
 }}
 
 function setRangeToLast(n) {{
@@ -2176,10 +1928,7 @@ function setCustomDateRange() {{
   period = "custom";
   setDateInputs();
   updatePeriodButtons();
-  renderAll();
-  if (activeTab === "dau") renderDauCost();
-  if (activeTab === "dac") renderDac();
-  if (activeTab === "rebate") renderRebate();
+  renderActive();
 }}
 
 function setPeriod(n) {{
@@ -2188,10 +1937,7 @@ function setPeriod(n) {{
   else setRangeToLast(n);
   setDateInputs();
   updatePeriodButtons();
-  renderAll();
-  if (activeTab === "dau") renderDauCost();
-  if (activeTab === "dac") renderDac();
-  if (activeTab === "rebate") renderRebate();
+  renderActive();
 }}
 
 function getSliceRange(dates) {{
@@ -2199,12 +1945,11 @@ function getSliceRange(dates) {{
   const start = dateStart || dates[0];
   const end = dateEnd || dates[dates.length - 1];
   let s = dates.findIndex(d => d >= start);
-  let e = dates.length - 1;
+  let e = -1;
   for (let i = dates.length - 1; i >= 0; i--) {{
     if (dates[i] <= end) {{ e = i; break; }}
   }}
-  if (s < 0) s = 0;
-  if (e < s) return [0, -1];
+  if (s < 0 || e < s) return [0, -1];
   return [s, e];
 }}
 
@@ -2225,6 +1970,7 @@ function sliceDataset(ds, s, e) {{
   return {{
     ...ds,
     data: sliceArr(ds.data, s, e),
+    gmv: ds.gmv ? sliceArr(ds.gmv, s, e) : undefined,
     rebateRoi: ds.rebateRoi ? sliceArr(ds.rebateRoi, s, e) : ds.rebateRoi,
   }};
 }}
@@ -2329,7 +2075,7 @@ function sliceDacEntity(entity, s, e, labelCount) {{
 }}
 
 function getFilteredDacData() {{
-  const base = DAC_DATA["all"] || DAC_DATA[String(dacPeriod)] || {{}};
+  const base = DAC_DATA["all"] || DAC_DATA["14"] || {{}};
   const dates = base.dates || [];
   const [s, e] = getSliceRange(dates);
   if (e < s) return {{labels: [], country_summary: {{}}, country_daily: {{}}, camp_daily: {{}}, dac_special: {{}}}};
@@ -2511,1077 +2257,7 @@ function weekendXAxis() {{
   return {{grid:{{color:"rgba(0,0,0,.05)"}},ticks:{{font:weekendTickFont,color:weekendTickColor}}}};
 }}
 
-function makeChart(id, datasets, labels, existing, opts) {{
-  if (existing) existing.destroy();
-  opts = opts || {{}};
-  const SHOW_SPEND = opts.spendAxis  !== false;
-  const SHOW_ROI   = opts.roiAxis    !== false;
-  const SHOW_DL    = opts.dataLabels !== false;
-  return new Chart(document.getElementById(id), {{
-    type:"bar", data:{{labels,datasets,dates:opts.dates||[]}},
-    options:{{
-      responsive:true, interaction:{{mode:"index",intersect:false}},
-      scales:{{
-        x:weekendXAxis(),
-        ySpend:{{type:"linear",position:"left",display:SHOW_SPEND,
-          title:{{display:true,text:"消耗 (USD)",font:{{size:12}}}},
-          grid:{{color:"rgba(0,0,0,.06)"}},
-          ticks:{{callback:v=>"$"+v.toLocaleString(),font:{{size:11}}}}}},
-        yROI:{{type:"linear",position:"right",display:SHOW_ROI,
-          title:{{display:true,text:"ROI (x)",font:{{size:12}}}},
-          grid:{{drawOnChartArea:false}},
-          ticks:{{callback:v=>v+"x",font:{{size:11}}}},min:0}},
-      }},
-      plugins:{{
-        legend:{{position:"top",labels:{{font:{{size:12}},usePointStyle:true,pointStyleWidth:12}}}},
-        tooltip:{{mode:"index",intersect:false,
-          callbacks:{{label:ctx=>{{
-            const v=ctx.parsed.y;
-            if(v===null||v===undefined) return null;
-            const rr = ctx.dataset.rebateRoi ? ctx.dataset.rebateRoi[ctx.dataIndex] : null;
-            return ctx.dataset.yAxisID==="ySpend"
-              ? ctx.dataset.label+": $"+v.toLocaleString()
-              : rr != null
-                ? ctx.dataset.label+" ROI: "+v+"x · 返后ROI: "+rr+"x"
-                : ctx.dataset.label+" ROI: "+v+"x";
-          }}}}}},
-        datalabels:{{
-          display: ctx => SHOW_DL && ctx.dataset.yAxisID === "yROI",
-          formatter: (v, ctx) => {{
-            const val = ctx.dataset.data[ctx.dataIndex];
-            const rr = ctx.dataset.rebateRoi ? ctx.dataset.rebateRoi[ctx.dataIndex] : null;
-            if (val == null) return null;
-            return rr != null ? val + "x\\n返后 " + rr + "x" : val + "x";
-          }},
-          color: ctx => ctx.dataset.borderColor || "#333",
-          font: {{ size:11, weight:"700" }},
-          anchor:"end",
-          align:"top",
-          offset:3,
-          backgroundColor:"rgba(255,255,255,0.82)",
-          borderRadius:3,
-          padding:{{top:2,bottom:2,left:4,right:4}},
-        }},
-      }},
-    }},
-  }});
-}}
-
-// ── 首页 ─────────────────────────────────────────────────────────────────────
-function setSigPeriod(n) {{
-  sigPeriod = n;
-  document.querySelectorAll(".spbtn").forEach((b,i)=>
-    b.classList.toggle("active",[1,3,7][i]===n));
-  renderSignals();
-}}
-
-function renderHome() {{
-  const d = getFilteredData();
-  const platformSummary = (d.platform || {{}}).summary || {{}};
-  const fallbackSpend = Object.values(d.group_summary).reduce((s,x)=>s+(x.spend||0),0);
-  const allSpend = platformSummary.spend != null ? platformSummary.spend : fallbackSpend;
-  const dailyAvg = (allSpend / d.labels.length).toFixed(0);
-  const platformRoi = platformSummary.roi != null ? platformSummary.roi + "x" : "-";
-  const issues7   = ALL_SIGNALS["7"].signals.filter(s=>["critical","warning"].includes(s.level));
-  const opps7     = ALL_SIGNALS["7"].signals.filter(s=>s.level==="opportunity");
-  const anomalies7= ALL_SIGNALS["7"].signals.filter(s=>s.level==="anomaly");
-
-  document.getElementById("kpi-bar").innerHTML = `
-    <div class="kpi"><div class="k-label">近 ${{period}} 天总消耗</div>
-      <div class="k-val">$${{allSpend.toLocaleString()}}</div>
-      <div class="k-sub" style="color:#64748b">USD</div></div>
-    <div class="kpi"><div class="k-label">日均消耗</div>
-      <div class="k-val">$${{Number(dailyAvg).toLocaleString()}}</div>
-      <div class="k-sub" style="color:#64748b">USD / 天</div></div>
-    <div class="kpi"><div class="k-label">Moloco平台 ROI</div>
-      <div class="k-val">${{platformRoi}}</div>
-      <div class="k-sub" style="color:#64748b">Σ24h_gmv / ΣMoloco local date实际消耗</div></div>
-    <div class="kpi red"><div class="k-label">需关注项</div>
-      <div class="k-val">${{issues7.length}}</div>
-      <div class="k-sub" style="color:#dc2626">ROI下滑 / 持续偏低</div></div>
-    <div class="kpi green"><div class="k-label">可放量项</div>
-      <div class="k-val">${{opps7.length}}</div>
-      <div class="k-sub" style="color:#059669">ROI显著提升</div></div>
-    <div class="kpi amber"><div class="k-label">异常波动</div>
-      <div class="k-val">${{anomalies7.length}}</div>
-      <div class="k-sub" style="color:#d97706">需核实数据</div></div>`;
-
-  renderPlatformTrend(d);
-  renderSignals();
-}}
-
-function renderPlatformTrend(d) {{
-  if (!d.platform || !d.platform.ds) return;
-  platformChart = makeChart("platformRoiChart", d.platform.ds, d.labels, platformChart, {{dates:d.dates}});
-}}
-
-function renderSignals() {{
-  const sd   = ALL_SIGNALS[String(sigPeriod)];
-  const sigs = sd.signals;
-  const meta = sd.meta;
-  const labelMap = {{1:"昨天", 3:"最近3天", 7:"最近7天"}};
-
-  const issues    = sigs.filter(s=>["critical","warning"].includes(s.level));
-  const opps      = sigs.filter(s=>s.level==="opportunity");
-  const anomalies = sigs.filter(s=>s.level==="anomaly");
-
-  document.getElementById("period-note").innerHTML =
-    `📅 对比：<strong>${{meta.recent}}</strong> vs 前期 <strong>${{meta.prev}}</strong>`;
-
-  function buildCard(s) {{
-    const chgStr = s.chg != null
-      ? (s.chg>0 ? `<span class="roi-arrow arrow-up">▲${{s.chg}}%</span>`
-                 : `<span class="roi-arrow arrow-down">▼${{Math.abs(s.chg)}}%</span>`)
-      : (s.cv != null ? `<span class="roi-arrow arrow-warn">波动 CV=${{s.cv}}%</span>` : "");
-    const campBadge = s.is_campaign ? `<span class="sig-badge-camp">campaign</span>` : "";
-    return `<div class="sig-card ${{s.level}}">
-      <div class="sig-top">
-        <div class="sig-name">${{s.label}}${{campBadge}}</div>
-        <span class="sig-tag tag-${{s.level}}">${{s.tag}}</span>
-      </div>
-      <div class="sig-meta">
-        <span>💰 $${{s.r_spend.toLocaleString()}}</span>
-        ${{s.r_roi ? `<span>🎯 ROI: ${{s.r_roi}}x</span>` : ""}}
-        ${{s.p_roi ? `<span>📊 前期: ${{s.p_roi}}x</span>` : ""}}
-        <span>${{chgStr}}</span>
-      </div>
-      <div class="sig-action">💡 ${{s.action}}</div>
-    </div>`;
-  }}
-
-  document.getElementById("sig-issues").innerHTML =
-    issues.length ? issues.map(buildCard).join("") :
-    `<div class="no-signals">✅ 暂无需要关注的项目</div>`;
-  document.getElementById("sig-opps").innerHTML =
-    opps.length ? opps.map(buildCard).join("") :
-    `<div class="no-signals">暂无显著放量机会</div>`;
-  document.getElementById("sig-anomalies").innerHTML =
-    anomalies.length ? anomalies.map(buildCard).join("") :
-    `<div class="no-signals">暂无异常波动</div>`;
-}}
-
-// ── 项目面板 ────────────────────────────────────────────────────────────────
-function renderProject() {{
-  const d = getFilteredData();
-  const cards = document.getElementById("proj-cards");
-  cards.innerHTML = "";
-  const days = d.labels.length;
-  Object.entries(d.proj_summary).sort((a,b)=>(b[1].spend||0)-(a[1].spend||0))
-    .forEach(([lbl,s])=>{{
-      const daily = days > 0 ? Math.round((s.spend||0)/days).toLocaleString() : "-";
-      const div=document.createElement("div");
-      div.className="card"+(selProject===lbl?" selected":"");
-      div.innerHTML=`<div class="name">${{lbl}}</div>
-        <div class="spend">$${{(s.spend||0).toLocaleString()}}</div>
-        <div class="roi">日均: $${{daily}} · ROI: ${{s.roi!=null?s.roi+"x":"-"}}</div>`;
-      div.onclick=()=>selectProject(lbl===selProject?null:lbl);
-      cards.appendChild(div);
-    }});
-
-  const titleEl = document.getElementById("proj-chart-title");
-  if (selProject && d.proj_raw && d.proj_raw[selProject]) {{
-    const raw = d.proj_raw[selProject];
-    const pc  = (d.p_colors||{{}})[selProject] || {{bar:"rgba(99,102,241,.75)",line:"#4f46e5"}};
-    const ds  = [
-      {{label:selProject, data:raw.spend, backgroundColor:pc.bar, borderColor:pc.line,
-        borderWidth:1, yAxisID:"ySpend", type:"bar", stack:"spend"}},
-      {{label:selProject+" ROI", data:raw.roi, borderColor:pc.line, backgroundColor:"transparent",
-        borderWidth:2.5, pointRadius:4, pointHoverRadius:6, tension:0.3,
-        yAxisID:"yROI", type:"line", spanGaps:true}},
-    ];
-    if (titleEl) titleEl.innerHTML=`${{selProject}} 日消耗（柱）& ROI（线）<span class="badge">左轴: 消耗 USD · 右轴: ROI</span>`;
-    document.getElementById("clear-project").style.display="inline";
-    projChart = makeChart("projChart", ds, d.labels, projChart, {{dates:d.dates}});
-  }} else {{
-    if (titleEl) titleEl.innerHTML=`项目日消耗（柱）& ROI（线）<span class="badge">左轴: 消耗 USD · 右轴: ROI</span>`;
-    document.getElementById("clear-project").style.display="none";
-    projChart = makeChart("projChart", d.proj_ds, d.labels, projChart, {{dates:d.dates}});
-  }}
-  renderCampaignForGroup(selProject, "project-camp-chart-area", "project", "点击上方项目卡片，查看该项目下的 Campaign 趋势");
-}}
-
-// ── 国家面板 ────────────────────────────────────────────────────────────────
-function renderCountry() {{
-  const d = getFilteredData();
-  const cards = document.getElementById("country-cards");
-  cards.innerHTML = "";
-  const days = d.labels.length;
-  Object.entries(d.country_summary).sort((a,b)=>(b[1].spend||0)-(a[1].spend||0))
-    .forEach(([lbl,s])=>{{
-      const daily = days > 0 ? Math.round((s.spend||0)/days).toLocaleString() : "-";
-      const div=document.createElement("div");
-      div.className="card"+(selCountry===lbl?" selected":"");
-      div.innerHTML=`<div class="name">${{lbl}}</div>
-        <div class="spend">$${{(s.spend||0).toLocaleString()}}</div>
-        <div class="roi">日均: $${{daily}} · ROI: ${{s.roi!=null?s.roi+"x":"-"}}</div>`;
-      div.onclick=()=>selectCountry(lbl===selCountry?null:lbl);
-      cards.appendChild(div);
-    }});
-
-  if (selCountry && d.country_raw[selCountry]) {{
-    const raw=d.country_raw[selCountry];
-    const cc=d.c_colors[selCountry]||{{bar:"rgba(99,102,241,.75)",line:"#4f46e5"}};
-    const ds=[
-      {{label:selCountry,data:raw.spend,backgroundColor:cc.bar,borderColor:cc.line,
-        borderWidth:1,yAxisID:"ySpend",type:"bar",stack:"spend"}},
-      {{label:selCountry+" ROI",data:raw.roi,borderColor:cc.line,backgroundColor:"transparent",
-        borderWidth:2.5,pointRadius:4,pointHoverRadius:6,tension:0.3,
-        yAxisID:"yROI",type:"line",spanGaps:true}},
-    ];
-    document.getElementById("country-chart-title").innerHTML=
-      `${{selCountry}} 日消耗（柱）& ROI（线）<span class="badge">左轴: 消耗 USD · 右轴: ROI</span>`;
-    countryChart=makeChart("countryChart",ds,d.labels,countryChart,{{dates:d.dates}});
-    document.getElementById("clear-country").style.display="inline";
-  }} else {{
-    document.getElementById("country-chart-title").innerHTML=
-      `国家日消耗（柱堆叠）& ROI（线）<span class="badge">左轴: 消耗 USD · 右轴: ROI</span>`;
-    countryChart=makeChart("countryChart",d.country_ds,d.labels,countryChart,{{dates:d.dates}});
-    document.getElementById("clear-country").style.display="none";
-  }}
-  renderCampaignForGroup(selCountry, "country-camp-chart-area", "country", "点击上方国家卡片，查看该国家下的 Campaign 趋势");
-}}
-
-// ── 分 Campaign 趋势 ────────────────────────────────────────────────────────
-function syncCampMetricButtons() {{
-  document.querySelectorAll(".camp-metric button").forEach(b=>
-    b.classList.toggle("active", b.dataset.metric===campMetric));
-}}
-
-function getCampChart(scope) {{
-  return scope === "project" ? projectCampChart : countryCampChart;
-}}
-
-function setCampChart(scope, chart) {{
-  if (scope === "project") projectCampChart = chart;
-  else countryCampChart = chart;
-}}
-
-function clearCampChart(scope) {{
-  const chart = getCampChart(scope);
-  if (chart) chart.destroy();
-  setCampChart(scope, null);
-}}
-
-function renderCampaignForGroup(group, areaId, scope, emptyText) {{
-  const d=getFilteredData();
-  syncCampMetricButtons();
-
-  const area=document.getElementById(areaId);
-  if (!area) return;
-  if (!group || !d.camp_ds[group]) {{
-    area.innerHTML=`<div class="empty-hint">👆 ${{emptyText}}</div>`;
-    clearCampChart(scope);
-    return;
-  }}
-
-  const showSpend = campMetric !== "roi";
-  const showRoi   = campMetric !== "spend";
-  const ds = d.camp_ds[group].filter(x =>
-    (x.yAxisID==="ySpend" && showSpend) || (x.yAxisID==="yROI" && showRoi));
-  const metricTxt = campMetric==="both" ? "日消耗（柱）& ROI（线）"
-                  : campMetric==="spend" ? "日消耗（柱）" : "日 ROI（线）";
-  const axisTxt = campMetric==="both" ? "左轴: 消耗 USD · 右轴: ROI"
-                : campMetric==="spend" ? "左轴: 消耗 USD" : "右轴: ROI";
-  const canvasId = scope === "project" ? "projectCampChart" : "countryCampChart";
-  area.innerHTML=`<div class="chart-box">
-    <div class="chart-hd">${{group}} — Campaign ${{metricTxt}}
-      <span class="badge">${{axisTxt}} · 图例可点击隐藏</span></div>
-    <canvas id="${{canvasId}}"></canvas>
-    <div class="note">图例可点击隐藏/显示单个 Campaign；JBP 会显示返后ROI，欧洲本地仅 2026-07-01 前显示返后ROI</div>
-  </div>`;
-  setCampChart(scope, makeChart(canvasId,ds,d.labels,getCampChart(scope),
-    {{spendAxis:showSpend, roiAxis:showRoi, dataLabels:showRoi, dates:d.dates}}));
-}}
-
-// ── DAU成本 面板 ─────────────────────────────────────────────────────────────
-function selectDauCountry(c) {{
-  selDauCountry = c;
-  renderDauCost();
-}}
-
-function buildDauCostTable(campData, labels) {{
-  const entries = Object.entries(campData || {{}})
-    .sort((a, b) => {{
-      const av = (a[1] || []).filter(v => v !== null && v !== undefined);
-      const bv = (b[1] || []).filter(v => v !== null && v !== undefined);
-      const aa = av.length ? av.reduce((s, v) => s + Number(v || 0), 0) / av.length : 999;
-      const bb = bv.length ? bv.reduce((s, v) => s + Number(v || 0), 0) / bv.length : 999;
-      return aa - bb;
-    }});
-  if (!entries.length) return '<div class="empty-hint">当前筛选下暂无 Campaign DAU成本明细</div>';
-  const head = labels.map(l => `<th>${{l}}</th>`).join('');
-  const rows = entries.map(([camp, vals]) => {{
-    const cells = (vals || []).map(v => `<td>${{v != null ? fmtDauCost(v) : '-'}}</td>`).join('');
-    return `<tr><td title="${{camp}}">${{camp}}</td>${{cells}}</tr>`;
-  }}).join('');
-  return `<div class="table-wrap"><table class="metric-table">
-    <thead><tr><th>Campaign</th>${{head}}</tr></thead>
-    <tbody>${{rows}}</tbody>
-  </table></div>`;
-}}
-
-function renderDauCost() {{
-  if (!DAU_COST_DATA) return;
-  const d = getFilteredDauCostData();
-  const summary = d.country_summary || {{}};
-  const labels = d.labels || [];
-
-  const cardsEl = document.getElementById('dau-country-cards');
-  if (cardsEl) {{
-    cardsEl.innerHTML = '';
-    Object.entries(summary)
-      .sort((a, b) => a[1].dau_cost - b[1].dau_cost)
-      .forEach(([c, s]) => {{
-        const sel = selDauCountry === c;
-        const div = document.createElement('div');
-        div.className = 'card' + (sel ? ' selected' : '');
-        div.innerHTML = `<div class="name">${{c}}</div>
-          <div class="spend">${{fmtDauCost(s.dau_cost)}}</div>
-          <div class="roi">总花费: $${{(s.cost||0).toLocaleString()}} · 日均: $${{(s.daily_spend||0).toLocaleString()}}</div>
-          <div class="roi">session_dau: ${{(s.dau||0).toLocaleString()}}</div>`;
-        div.onclick = () => selectDauCountry(c === selDauCountry ? null : c);
-        cardsEl.appendChild(div);
-      }});
-  }}
-  const clearBtn = document.getElementById('clear-dau-country');
-  if (clearBtn) clearBtn.style.display = selDauCountry ? 'inline' : 'none';
-
-  const area = document.getElementById('dau-chart-area');
-  if (!selDauCountry || !(d.country_daily || {{}})[selDauCountry]) {{
-    area.innerHTML = '<div class="empty-hint">👆 点击国家 / 项目卡片，查看 DAU成本日趋势和 Campaign 分天明细</div>';
-    if (dauTrendChart) {{ dauTrendChart.destroy(); dauTrendChart = null; }}
-    if (dauCampChart)  {{ dauCampChart.destroy();  dauCampChart = null; }}
-    return;
-  }}
-
-  area.innerHTML = `
-    <div class="chart-box">
-      <div class="chart-hd">${{selDauCountry}} — DAU成本日趋势
-        <span class="badge">Σcost / Σsession_dau</span></div>
-      <canvas id="dauTrendChart"></canvas>
-      <div class="note">按天汇总该国家 / 项目下所有 campaign 的 Moloco local date实际消耗与 session_dau</div>
-    </div>
-    <div class="chart-box">
-      <div class="chart-hd">${{selDauCountry}} — Campaign DAU成本
-        <span class="badge">分 Campaign 分天</span></div>
-      <canvas id="dauCampChart"></canvas>
-      <div class="note">图例可点击隐藏 / 显示单个 Campaign</div>
-    </div>
-    <div class="chart-hd">${{selDauCountry}} — Campaign DAU成本明细表
-      <span class="badge">每格 = 当日 cost / session_dau</span></div>
-    ${{buildDauCostTable((d.camp_daily || {{}})[selDauCountry], labels)}}`;
-
-  const cData = d.country_daily[selDauCountry];
-  if (dauTrendChart) dauTrendChart.destroy();
-  dauTrendChart = new Chart(document.getElementById('dauTrendChart'), {{
-    type: 'line',
-    data: {{ labels, dates: d.dates || [], datasets: [{{
-      label: selDauCountry + ' DAU成本',
-      data: cData,
-      borderColor: '#0ea5e9',
-      backgroundColor: 'rgba(14,165,233,0.08)',
-      fill: true,
-      borderWidth: 2.5, pointRadius: 5, pointHoverRadius: 7,
-      tension: 0.3, spanGaps: true,
-    }}] }},
-    options: {{
-      responsive: true,
-      interaction: {{ mode: 'index', intersect: false }},
-      scales: {{
-        x: weekendXAxis(),
-        y: {{
-          title: {{ display: true, text: 'DAU成本 (USD)', font: {{ size: 12 }} }},
-          ticks: {{ callback: v => fmtDauCost(v), font: {{ size: 11 }} }}, min: 0,
-        }},
-      }},
-      plugins: {{
-        legend: {{ display: false }},
-        tooltip: {{ callbacks: {{ label: ctx => ctx.dataset.label + ': ' + fmtDauCost(ctx.parsed.y) }} }},
-        datalabels: {{
-          display: true,
-          formatter: v => v != null ? fmtDauCost(v) : null,
-          color: '#0ea5e9', font: {{ size: 11, weight: '700' }},
-          anchor: 'top', align: 'top', offset: 3,
-          backgroundColor: 'rgba(255,255,255,0.85)', borderRadius: 3,
-          padding: {{ top: 2, bottom: 2, left: 4, right: 4 }},
-        }},
-      }},
-    }},
-  }});
-
-  const campData = ((d.camp_daily || {{}})[selDauCountry]) || {{}};
-  const campDs = Object.entries(campData).map(([camp, vals], i) => {{
-    const [rv, gv, bv] = DAC_PALETTE[i % DAC_PALETTE.length];
-    return {{
-      label: camp, data: vals,
-      borderColor: `rgb(${{rv}},${{gv}},${{bv}})`,
-      backgroundColor: 'transparent',
-      borderWidth: 2, pointRadius: 4, pointHoverRadius: 6,
-      tension: 0.3, spanGaps: true,
-    }};
-  }});
-  if (dauCampChart) dauCampChart.destroy();
-  dauCampChart = new Chart(document.getElementById('dauCampChart'), {{
-    type: 'line',
-    data: {{ labels, dates: d.dates || [], datasets: campDs }},
-    options: {{
-      responsive: true,
-      interaction: {{ mode: 'index', intersect: false }},
-      scales: {{
-        x: weekendXAxis(),
-        y: {{
-          title: {{ display: true, text: 'DAU成本 (USD)', font: {{ size: 12 }} }},
-          ticks: {{ callback: v => fmtDauCost(v), font: {{ size: 11 }} }}, min: 0,
-        }},
-      }},
-      plugins: {{
-        legend: {{ position: 'top', labels: {{ font: {{ size: 12 }}, usePointStyle: true, pointStyleWidth: 12 }} }},
-        tooltip: {{ callbacks: {{ label: ctx => {{
-          const v = ctx.parsed.y;
-          return v != null ? ctx.dataset.label + ': ' + fmtDauCost(v) : null;
-        }} }} }},
-        datalabels: {{
-          display: true,
-          formatter: v => v != null ? fmtDauCost(v) : null,
-          color: ctx => ctx.dataset.borderColor || '#333',
-          font: {{ size: 10, weight: '700' }},
-          anchor: 'end',
-          align: 'top',
-          offset: 2,
-          backgroundColor: 'rgba(255,255,255,0.82)',
-          borderRadius: 3,
-          padding: {{ top: 1, bottom: 1, left: 3, right: 3 }},
-        }},
-      }},
-    }},
-  }});
-}}
-
-// ── 返点后效果监测 ───────────────────────────────────────────────────────────
-function selectRebateCountry(country) {{
-  selRebateCountry = country;
-  renderRebate();
-}}
-
-function selectRebateCampaign(key) {{
-  selRebateCampaign = key;
-  renderRebate();
-}}
-
-function selectRebateDac(key) {{
-  selRebateDac = key;
-  renderRebate();
-}}
-
-function rebateComboDatasets(entity, label) {{
-  return [
-    {{
-      label: label + " 返点后支出",
-      data: entity.spend_series || [],
-      backgroundColor: "rgba(14,165,233,0.42)",
-      borderColor: "#0ea5e9",
-      borderWidth: 1,
-      yAxisID: "ySpend",
-      type: "bar",
-      stack: "spend",
-    }},
-    {{
-      label: label + " ROI",
-      data: entity.roi_series || [],
-      borderColor: "#059669",
-      backgroundColor: "transparent",
-      borderWidth: 2.8,
-      pointRadius: 5,
-      pointHoverRadius: 7,
-      tension: 0.3,
-      yAxisID: "yROI",
-      type: "line",
-      spanGaps: true,
-    }},
-  ];
-}}
-
-function hasRebateActivity(entity) {{
-  return Math.abs(Number(entity.spend || 0)) > 0.0001 || Math.abs(Number(entity.gmv || 0)) > 0.0001;
-}}
-
-function renderRebateCampaignTable(entries) {{
-  const target = document.getElementById("rebate-campaign-table");
-  if (!target) return;
-  if (!entries.length) {{
-    target.innerHTML = '<div class="empty-hint">当前日期范围暂无返点后 Campaign 数据</div>';
-    return;
-  }}
-  const rows = entries.map(([key, entity]) => `
-    <tr class="monitor-row${{selRebateCampaign === key ? " selected" : ""}}" data-key="${{encodeURIComponent(key)}}">
-      <td>${{escHtml(entity.country || "OTHER")}}</td>
-      <td style="text-align:left;max-width:420px;overflow:hidden;text-overflow:ellipsis" title="${{escHtml(entity.campaign_name)}}">${{escHtml(entity.campaign_name)}}</td>
-      <td style="text-align:left">${{escHtml(entity.campaign_id || "-")}}</td>
-      <td>${{fmtUsd(entity.spend)}}</td>
-      <td>${{fmtUsd(entity.gmv)}}</td>
-      <td>${{fmtRoi(entity.roi)}}</td>
-    </tr>`).join("");
-  target.innerHTML = `<div class="table-wrap"><table class="metric-table">
-    <thead><tr><th>国家</th><th style="text-align:left">Campaign Name</th><th style="text-align:left">Campaign ID</th><th>costdsp返点后</th><th>24H GMV</th><th>返点后 ROI</th></tr></thead>
-    <tbody>${{rows}}</tbody>
-  </table></div>`;
-  target.querySelectorAll("tr[data-key]").forEach(row => {{
-    row.onclick = () => selectRebateCampaign(decodeURIComponent(row.dataset.key));
-  }});
-}}
-
-function renderRebateDacTable(entries) {{
-  const target = document.getElementById("rebate-dac-table");
-  if (!target) return;
-  if (!entries.length) {{
-    target.innerHTML = '<div class="empty-hint">当前日期范围暂无 DAC Campaign 数据</div>';
-    return;
-  }}
-  const rows = entries.map(([key, entity]) => `
-    <tr class="monitor-row${{selRebateDac === key ? " selected" : ""}}" data-key="${{encodeURIComponent(key)}}">
-      <td>${{escHtml(entity.country || "OTHER")}}</td>
-      <td style="text-align:left;max-width:420px;overflow:hidden;text-overflow:ellipsis" title="${{escHtml(entity.campaign_name)}}">${{escHtml(entity.campaign_name)}}</td>
-      <td style="text-align:left">${{escHtml(entity.campaign_id || "-")}}</td>
-      <td>${{fmtUsd(entity.spend)}}</td>
-      <td>${{fmtCount(entity.dac)}}</td>
-      <td>${{fmtDacCost(entity.dac_cost)}}</td>
-    </tr>`).join("");
-  target.innerHTML = `<div class="table-wrap"><table class="metric-table">
-    <thead><tr><th>国家</th><th style="text-align:left">Campaign Name</th><th style="text-align:left">Campaign ID</th><th>costdsp返点后</th><th>24H DAC</th><th>返点后 DAC成本</th></tr></thead>
-    <tbody>${{rows}}</tbody>
-  </table></div>`;
-  target.querySelectorAll("tr[data-key]").forEach(row => {{
-    row.onclick = () => selectRebateDac(decodeURIComponent(row.dataset.key));
-  }});
-}}
-
-function makeRebateDacChart(entity, labels, dates) {{
-  if (rebateDacChart) rebateDacChart.destroy();
-  return new Chart(document.getElementById("rebateDacChart"), {{
-    type: "bar",
-    data: {{
-      labels,
-      dates,
-      datasets: [
-        {{label:"返点后支出",data:entity.spend_series||[],backgroundColor:"rgba(14,165,233,.42)",borderColor:"#0ea5e9",borderWidth:1,yAxisID:"ySpend",type:"bar"}},
-        {{label:"DAC成本",data:entity.dac_cost_series||[],borderColor:"#7c3aed",backgroundColor:"transparent",borderWidth:2.8,pointRadius:5,pointHoverRadius:7,tension:.3,spanGaps:true,yAxisID:"yCost",type:"line"}},
-      ],
-    }},
-    options: {{
-      responsive:true,
-      interaction:{{mode:"index",intersect:false}},
-      scales:{{
-        x:weekendXAxis(),
-        ySpend:{{type:"linear",position:"left",title:{{display:true,text:"返点后支出 (USD)"}},ticks:{{callback:v=>"$"+v.toLocaleString()}}}},
-        yCost:{{type:"linear",position:"right",min:0,title:{{display:true,text:"DAC成本 (USD)"}},grid:{{drawOnChartArea:false}},ticks:{{callback:v=>"$"+v}}}},
-      }},
-      plugins:{{
-        legend:{{position:"top",labels:{{usePointStyle:true,pointStyleWidth:12}}}},
-        tooltip:{{callbacks:{{label:ctx=>ctx.dataset.yAxisID==="ySpend"
-          ? ctx.dataset.label+": "+fmtUsd(ctx.parsed.y)
-          : ctx.dataset.label+": "+fmtDacCost(ctx.parsed.y)+" · DAC: "+fmtCount((entity.dac_series||[])[ctx.dataIndex])}}}},
-        datalabels:{{display:ctx=>ctx.dataset.yAxisID==="yCost",formatter:v=>v!=null?fmtDacCost(v):null,color:"#7c3aed",font:{{size:11,weight:"700"}},anchor:"end",align:"top",offset:3,backgroundColor:"rgba(255,255,255,.85)",borderRadius:3,padding:{{top:2,bottom:2,left:4,right:4}}}},
-      }},
-    }},
-  }});
-}}
-
-function renderRebate() {{
-  const d = getFilteredRebateData();
-  const platform = d.platform || {{}};
-  const countries = Object.entries(d.countries || {{}})
-    .filter(([, entity]) => hasRebateActivity(entity))
-    .sort((a, b) => Number(b[1].spend || 0) - Number(a[1].spend || 0));
-  const campaigns = Object.entries(d.campaigns || {{}})
-    .filter(([, entity]) => hasRebateActivity(entity))
-    .sort((a, b) => Number(b[1].spend || 0) - Number(a[1].spend || 0));
-  const dacCampaigns = Object.entries(d.dac_campaigns || {{}})
-    .filter(([, entity]) => hasRebateActivity(entity) || Number(entity.dac || 0) > 0)
-    .sort((a, b) => Number(b[1].spend || 0) - Number(a[1].spend || 0));
-
-  const note = document.getElementById("rebate-range-note");
-  if (note) note.textContent = d.dates.length
-    ? `${{dsToInput(d.dates[0])}} 至 ${{dsToInput(d.dates[d.dates.length-1])}} · 支出口径：costdsp返点后${{d.paused ? " · 暂停更新：近期无新增返点信息" : ""}}`
-    : "当前日期筛选范围内暂无返点后数据（数据最早从 2026-08-14 开始）";
-
-  const dacSpend = dacCampaigns.reduce((sum, [, e]) => sum + Number(e.spend || 0), 0);
-  const dacCount = dacCampaigns.reduce((sum, [, e]) => sum + Number(e.dac || 0), 0);
-  const dacCost = dacCount > 0 ? dacSpend / dacCount : null;
-  document.getElementById("rebate-kpis").innerHTML = `
-    <div class="kpi"><div class="k-label">返点后总支出</div><div class="k-val">${{fmtUsd(platform.spend)}}</div><div class="k-sub" style="color:#64748b">Σcostdsp返点后</div></div>
-    <div class="kpi"><div class="k-label">24H GMV</div><div class="k-val">${{fmtUsd(platform.gmv)}}</div><div class="k-sub" style="color:#64748b">客户后端数据</div></div>
-    <div class="kpi green"><div class="k-label">平台返点后 ROI</div><div class="k-val">${{fmtRoi(platform.roi)}}</div><div class="k-sub" style="color:#64748b">ΣGMV / Σ返点后支出</div></div>
-    <div class="kpi"><div class="k-label">有数 Campaign</div><div class="k-val">${{campaigns.length}}</div><div class="k-sub" style="color:#64748b">当前日期范围</div></div>
-    <div class="kpi amber"><div class="k-label">DAC Campaign DAC数</div><div class="k-val">${{fmtCount(dacCount)}}</div><div class="k-sub" style="color:#64748b">Σ24h_dac</div></div>
-    <div class="kpi amber"><div class="k-label">DAC Campaign DAC成本</div><div class="k-val">${{fmtDacCost(dacCost)}}</div><div class="k-sub" style="color:#64748b">Σ返点后支出 / ΣDAC</div></div>`;
-
-  if (rebatePlatformChart) {{ rebatePlatformChart.destroy(); rebatePlatformChart = null; }}
-  if (d.dates.length) {{
-    rebatePlatformChart = makeChart("rebatePlatformChart", rebateComboDatasets(platform, "平台"), d.labels, null, {{dates:d.dates}});
-  }}
-
-  if (!countries.some(([key]) => key === selRebateCountry)) selRebateCountry = countries[0]?.[0] || null;
-  const countryCards = document.getElementById("rebate-country-cards");
-  countryCards.innerHTML = "";
-  countries.forEach(([country, entity]) => {{
-    const card = document.createElement("div");
-    card.className = "card" + (selRebateCountry === country ? " selected" : "");
-    card.innerHTML = `<div class="name">${{escHtml(country)}}</div><div class="spend">${{fmtUsd(entity.spend)}}</div><div class="roi">ROI: ${{fmtRoi(entity.roi)}} · GMV: ${{fmtUsd(entity.gmv)}}</div>`;
-    card.onclick = () => selectRebateCountry(country);
-    countryCards.appendChild(card);
-  }});
-  const countryArea = document.getElementById("rebate-country-chart-area");
-  if (rebateCountryChart) {{ rebateCountryChart.destroy(); rebateCountryChart = null; }}
-  if (selRebateCountry && d.countries[selRebateCountry]) {{
-    const entity = d.countries[selRebateCountry];
-    countryArea.innerHTML = `<div class="chart-box"><div class="chart-hd">${{escHtml(selRebateCountry)}} 返点后支出（柱）& ROI（线）<span class="badge">${{fmtUsd(entity.spend)}} · ${{fmtRoi(entity.roi)}}</span></div><canvas id="rebateCountryChart"></canvas></div>`;
-    rebateCountryChart = makeChart("rebateCountryChart", rebateComboDatasets(entity, selRebateCountry), d.labels, null, {{dates:d.dates}});
-  }} else {{
-    countryArea.innerHTML = '<div class="empty-hint">当前日期范围暂无国家返点后数据</div>';
-  }}
-
-  if (!campaigns.some(([key]) => key === selRebateCampaign)) selRebateCampaign = campaigns[0]?.[0] || null;
-  renderRebateCampaignTable(campaigns);
-  const campaignArea = document.getElementById("rebate-campaign-chart-area");
-  if (rebateCampaignChart) {{ rebateCampaignChart.destroy(); rebateCampaignChart = null; }}
-  if (selRebateCampaign && d.campaigns[selRebateCampaign]) {{
-    const entity = d.campaigns[selRebateCampaign];
-    campaignArea.innerHTML = `<div class="chart-box"><div class="chart-hd">${{escHtml(entity.campaign_name)}}<span class="badge">${{escHtml(entity.country)}} · ${{fmtUsd(entity.spend)}} · ROI ${{fmtRoi(entity.roi)}}</span></div><canvas id="rebateCampaignChart"></canvas></div>`;
-    rebateCampaignChart = makeChart("rebateCampaignChart", rebateComboDatasets(entity, "Campaign"), d.labels, null, {{dates:d.dates}});
-  }} else {{
-    campaignArea.innerHTML = '<div class="empty-hint">当前日期范围暂无 Campaign 返点后数据</div>';
-  }}
-
-  if (!dacCampaigns.some(([key]) => key === selRebateDac)) selRebateDac = dacCampaigns[0]?.[0] || null;
-  renderRebateDacTable(dacCampaigns);
-  const dacArea = document.getElementById("rebate-dac-chart-area");
-  if (rebateDacChart) {{ rebateDacChart.destroy(); rebateDacChart = null; }}
-  if (selRebateDac && d.dac_campaigns[selRebateDac]) {{
-    const entity = d.dac_campaigns[selRebateDac];
-    dacArea.innerHTML = `<div class="chart-box"><div class="chart-hd">${{escHtml(entity.campaign_name)}}<span class="badge">${{escHtml(entity.country)}} · DAC ${{fmtCount(entity.dac)}} · 成本 ${{fmtDacCost(entity.dac_cost)}}</span></div><canvas id="rebateDacChart"></canvas></div>`;
-    rebateDacChart = makeRebateDacChart(entity, d.labels, d.dates);
-  }} else {{
-    dacArea.innerHTML = '<div class="empty-hint">当前日期范围暂无 DAC Campaign 数据</div>';
-  }}
-}}
-
-// ── DAC成本 面板 ─────────────────────────────────────────────────────────────
-function setDacPeriod(n) {{
-  dacPeriod = n;
-  setPeriod(n);
-}}
-
-function selectDacCountry(c) {{
-  selDacCountry = c;
-  renderDac();
-}}
-
-function selectDacSpecial(k) {{
-  selDacSpecial = k;
-  renderDacSpecial();
-}}
-
-function renderDac() {{
-  if (!DAC_DATA) return;
-  renderDacSpecial();
-  const d       = getFilteredDacData();
-  const summary = d.country_summary || {{}};
-  const labels  = d.labels || [];
-
-  // 国家 / 项目卡片
-  const cardsEl = document.getElementById('dac-country-cards');
-  if (cardsEl) {{
-    cardsEl.innerHTML = '';
-    Object.entries(summary)
-      .sort((a, b) => a[1].dac_cost - b[1].dac_cost)
-      .forEach(([c, s]) => {{
-        const sel = selDacCountry === c;
-        const div = document.createElement('div');
-        div.className = 'card' + (sel ? ' selected' : '');
-        div.innerHTML = `<div class="name">${{c}}</div>
-          <div class="spend">$${{s.dac_cost}}</div>
-          <div class="roi">日均消耗: $${{(s.daily_spend||0).toLocaleString()}} · 总花费: $${{s.cost.toLocaleString()}}</div>
-          <div class="roi">DAC: ${{s.dac}}</div>`;
-        div.onclick = () => selectDacCountry(c === selDacCountry ? null : c);
-        cardsEl.appendChild(div);
-      }});
-  }}
-  const clearBtn = document.getElementById('clear-dac-country');
-  if (clearBtn) clearBtn.style.display = selDacCountry ? 'inline' : 'none';
-
-  // 图表区
-  const area = document.getElementById('dac-chart-area');
-  if (!selDacCountry || !(d.country_daily || {{}})[selDacCountry]) {{
-    area.innerHTML = '<div class="empty-hint">👆 点击国家 / 项目卡片，查看日趋势和 Campaign 明细</div>';
-    if (dacTrendChart) {{ dacTrendChart.destroy(); dacTrendChart = null; }}
-    if (dacCampChart)  {{ dacCampChart.destroy();  dacCampChart  = null; }}
-    return;
-  }}
-
-  area.innerHTML = `
-    <div class="chart-box">
-      <div class="chart-hd">${{selDacCountry}} — DAC成本日趋势
-        <span class="badge">dac成本字段 · 24h_dac口径</span></div>
-      <canvas id="dacTrendChart"></canvas>
-      <div class="note">DAC数取客户sheet；消耗取Moloco local date实际值</div>
-    </div>
-    <div class="chart-box">
-      <div class="chart-hd">${{selDacCountry}} — Campaign DAC成本
-        <span class="badge">分 Campaign 分天</span></div>
-      <canvas id="dacCampChart"></canvas>
-      <div class="note">图例可点击隐藏 / 显示单个 Campaign</div>
-    </div>`;
-
-  // 国家日趋势
-  const cData = d.country_daily[selDacCountry];
-  if (dacTrendChart) dacTrendChart.destroy();
-  dacTrendChart = new Chart(document.getElementById('dacTrendChart'), {{
-    type: 'line',
-    data: {{ labels, dates: d.dates || [], datasets: [{{
-      label: selDacCountry + ' DAC成本',
-      data: cData,
-      borderColor: '#4f46e5',
-      backgroundColor: 'rgba(79,70,229,0.07)',
-      fill: true,
-      borderWidth: 2.5, pointRadius: 5, pointHoverRadius: 7,
-      tension: 0.3, spanGaps: true,
-    }}] }},
-    options: {{
-      responsive: true,
-      interaction: {{ mode: 'index', intersect: false }},
-      scales: {{
-        x: weekendXAxis(),
-        y: {{
-          title: {{ display: true, text: 'DAC成本 (USD)', font: {{ size: 12 }} }},
-          ticks: {{ callback: v => '$' + v, font: {{ size: 11 }} }}, min: 0,
-        }},
-      }},
-      plugins: {{
-        legend: {{ display: false }},
-        tooltip: {{ callbacks: {{ label: ctx => ctx.dataset.label + ': $' + ctx.parsed.y }} }},
-        datalabels: {{
-          display: true,
-          formatter: v => v != null ? '$' + v : null,
-          color: '#4f46e5', font: {{ size: 11, weight: '700' }},
-          anchor: 'top', align: 'top', offset: 3,
-          backgroundColor: 'rgba(255,255,255,0.85)', borderRadius: 3,
-          padding: {{ top: 2, bottom: 2, left: 4, right: 4 }},
-        }},
-      }},
-    }},
-  }});
-
-  // Campaign 明细
-  const campData = ((d.camp_daily || {{}})[selDacCountry]) || {{}};
-  const campDs = Object.entries(campData).map(([camp, vals], i) => {{
-    const [rv, gv, bv] = DAC_PALETTE[i % DAC_PALETTE.length];
-    return {{
-      label: camp, data: vals,
-      borderColor: `rgb(${{rv}},${{gv}},${{bv}})`,
-      backgroundColor: 'transparent',
-      borderWidth: 2, pointRadius: 4, pointHoverRadius: 6,
-      tension: 0.3, spanGaps: true,
-    }};
-  }});
-  if (dacCampChart) dacCampChart.destroy();
-  dacCampChart = new Chart(document.getElementById('dacCampChart'), {{
-    type: 'line',
-    data: {{ labels, dates: d.dates || [], datasets: campDs }},
-    options: {{
-      responsive: true,
-      interaction: {{ mode: 'index', intersect: false }},
-      scales: {{
-        x: weekendXAxis(),
-        y: {{
-          title: {{ display: true, text: 'DAC成本 (USD)', font: {{ size: 12 }} }},
-          ticks: {{ callback: v => '$' + v, font: {{ size: 11 }} }}, min: 0,
-        }},
-      }},
-      plugins: {{
-        legend: {{ position: 'top', labels: {{ font: {{ size: 12 }}, usePointStyle: true, pointStyleWidth: 12 }} }},
-        tooltip: {{ callbacks: {{ label: ctx => {{
-          const v = ctx.parsed.y;
-          return v != null ? ctx.dataset.label + ': $' + v : null;
-        }} }} }},
-        datalabels: {{
-          display: true,
-          formatter: v => v != null ? '$' + v : null,
-          color: ctx => ctx.dataset.borderColor || '#333',
-          font: {{ size: 10, weight: '700' }},
-          anchor: 'top', align: 'top', offset: 2,
-          backgroundColor: 'rgba(255,255,255,0.82)', borderRadius: 3,
-          padding: {{ top: 1, bottom: 1, left: 3, right: 3 }},
-        }},
-      }},
-    }},
-  }});
-}}
-
-// ── DAC 专项板块 ─────────────────────────────────────────────────────────────
-function renderDacSpecial() {{
-  if (!DAC_DATA) return;
-  const d  = getFilteredDacData();
-  const sp = d.dac_special || {{}};
-  const labels = d.labels || [];
-  const cardsEl = document.getElementById('dac-special-cards');
-  const area    = document.getElementById('dac-special-chart-area');
-  if (!cardsEl || !area) return;
-
-  cardsEl.innerHTML = '';
-  if (!sp.overall) {{
-    cardsEl.innerHTML = '<div class="empty-hint" style="width:100%">当前窗口暂无 DAC 专项数据</div>';
-    area.innerHTML = '';
-    if (dacSpecSpendChart) {{ dacSpecSpendChart.destroy(); dacSpecSpendChart = null; }}
-    if (dacSpecCostChart)  {{ dacSpecCostChart.destroy();  dacSpecCostChart  = null; }}
-    if (dacSpecRoiChart)   {{ dacSpecRoiChart.destroy();   dacSpecRoiChart   = null; }}
-    const clr = document.getElementById('clear-dac-special');
-    if (clr) clr.style.display = 'none';
-    return;
-  }}
-
-  // 整体卡片（高亮金色边框区分）
-  const ov = sp.overall;
-  const ovSel = selDacSpecial === '__overall__';
-  const ovDiv = document.createElement('div');
-  ovDiv.className = 'card' + (ovSel ? ' selected' : '');
-  ovDiv.style.borderColor = ovSel ? '#4f46e5' : '#fbbf24';
-  ovDiv.style.background  = ovSel ? '#ede9fe' : '#fffbeb';
-  ovDiv.innerHTML = `<div class="name">🎯 整体</div>
-    <div class="spend">$${{ov.dac_cost ?? '-'}}</div>
-    <div class="roi">日均消耗: $${{(ov.daily_spend||0).toLocaleString()}} · 总花费: $${{ov.cost.toLocaleString()}}</div>
-    <div class="roi">DAC: ${{ov.dac}}</div>
-    <div class="roi">24H GMV: $${{(ov.gmv||0).toLocaleString()}} · ROI: ${{ov.roi!=null?ov.roi+'x':'-'}}</div>`;
-  ovDiv.onclick = () => selectDacSpecial(ovSel ? null : '__overall__');
-  cardsEl.appendChild(ovDiv);
-
-  // 各 campaign 卡片
-  const camps = sp.campaigns || {{}};
-  Object.entries(camps)
-    .sort((a, b) => (b[1].cost || 0) - (a[1].cost || 0))
-    .forEach(([camp, s]) => {{
-      const sel = selDacSpecial === camp;
-      const div = document.createElement('div');
-      div.className = 'card' + (sel ? ' selected' : '');
-      div.innerHTML = `<div class="name">${{camp}}</div>
-        <div class="spend">$${{s.dac_cost ?? '-'}}</div>
-        <div class="roi">日均消耗: $${{(s.daily_spend||0).toLocaleString()}} · 总花费: $${{s.cost.toLocaleString()}}</div>
-        <div class="roi">DAC: ${{s.dac}}</div>
-        <div class="roi">24H GMV: $${{(s.gmv||0).toLocaleString()}} · ROI: ${{s.roi!=null?s.roi+'x':'-'}}</div>`;
-      div.onclick = () => selectDacSpecial(sel ? null : camp);
-      cardsEl.appendChild(div);
-    }});
-
-  const clearBtn = document.getElementById('clear-dac-special');
-  if (clearBtn) clearBtn.style.display = selDacSpecial ? 'inline' : 'none';
-
-  // 趋势图
-  if (!selDacSpecial) {{
-    area.innerHTML = '<div class="empty-hint">👆 点击「整体」或单个 campaign 卡片，查看 DAC数 / 花费 / DAC成本 / 24H GMV / ROI 分天趋势</div>';
-    if (dacSpecSpendChart) {{ dacSpecSpendChart.destroy(); dacSpecSpendChart = null; }}
-    if (dacSpecCostChart)  {{ dacSpecCostChart.destroy();  dacSpecCostChart  = null; }}
-    if (dacSpecRoiChart)   {{ dacSpecRoiChart.destroy();   dacSpecRoiChart   = null; }}
-    return;
-  }}
-  const target = selDacSpecial === '__overall__' ? ov : (camps[selDacSpecial] || null);
-  if (!target) return;
-  const title = selDacSpecial === '__overall__' ? 'DAC 专项整体' : selDacSpecial;
-
-  area.innerHTML = `
-    <div class="chart-box">
-      <div class="chart-hd">${{title}} — 花费 & DAC 数
-        <span class="badge">左轴: 花费 USD · 右轴: DAC 数</span></div>
-      <canvas id="dacSpecSpendChart"></canvas>
-    </div>
-    <div class="chart-box">
-      <div class="chart-hd">${{title}} — 24H GMV & ROI
-        <span class="badge">左轴: 24H GMV USD · 右轴: ROI</span></div>
-      <canvas id="dacSpecRoiChart"></canvas>
-      <div class="note">ROI = 当日 Σ24h_gmv / 当日 Σ花费</div>
-    </div>
-    <div class="chart-box">
-      <div class="chart-hd">${{title}} — DAC 成本
-        <span class="badge">花费 / DAC（按天）</span></div>
-      <canvas id="dacSpecCostChart"></canvas>
-    </div>`;
-
-  if (dacSpecSpendChart) dacSpecSpendChart.destroy();
-  dacSpecSpendChart = new Chart(document.getElementById('dacSpecSpendChart'), {{
-    type: 'bar',
-    data: {{ labels, dates: d.dates || [], datasets: [
-      {{label:'花费', data: target.spend_series, backgroundColor:'rgba(79,70,229,0.7)',
-        borderColor:'#4f46e5', borderWidth:1, yAxisID:'ySpend', type:'bar'}},
-      {{label:'DAC 数', data: target.dac_series, borderColor:'#f59e0b',
-        backgroundColor:'transparent', borderWidth:2.5, pointRadius:4, pointHoverRadius:6,
-        tension:0.3, yAxisID:'yDac', type:'line', spanGaps:true}},
-    ]}},
-    options: {{
-      responsive:true, interaction:{{mode:'index',intersect:false}},
-      scales:{{
-        x:weekendXAxis(),
-        ySpend:{{type:'linear',position:'left',
-          title:{{display:true,text:'花费 (USD)',font:{{size:12}}}},
-          grid:{{color:'rgba(0,0,0,.06)'}},
-          ticks:{{callback:v=>'$'+v,font:{{size:11}}}}, min:0}},
-        yDac:{{type:'linear',position:'right',
-          title:{{display:true,text:'DAC 数',font:{{size:12}}}},
-          grid:{{drawOnChartArea:false}},
-          ticks:{{font:{{size:11}}}}, min:0}},
-      }},
-      plugins:{{
-        legend:{{position:'top',labels:{{font:{{size:12}},usePointStyle:true,pointStyleWidth:12}}}},
-        tooltip:{{mode:'index',intersect:false,
-          callbacks:{{label:ctx=>{{
-            const v=ctx.parsed.y;
-            if(v===null||v===undefined) return null;
-            return ctx.dataset.yAxisID==='ySpend'
-              ? ctx.dataset.label+': $'+v.toLocaleString()
-              : ctx.dataset.label+': '+v;
-          }}}}}},
-        datalabels:{{display:false}},
-      }},
-    }},
-  }});
-
-  if (dacSpecRoiChart) dacSpecRoiChart.destroy();
-  dacSpecRoiChart = new Chart(document.getElementById('dacSpecRoiChart'), {{
-    type: 'bar',
-    data: {{ labels, dates: d.dates || [], datasets: [
-      {{label:'24H GMV', data: target.gmv_series || [], backgroundColor:'rgba(14,165,233,0.58)',
-        borderColor:'#0ea5e9', borderWidth:1, yAxisID:'yGmv', type:'bar'}},
-      {{label:'ROI', data: target.roi_series || [], borderColor:'#059669',
-        backgroundColor:'transparent', borderWidth:2.5, pointRadius:4, pointHoverRadius:6,
-        tension:0.3, yAxisID:'yROI', type:'line', spanGaps:true}},
-    ]}},
-    options: {{
-      responsive:true, interaction:{{mode:'index',intersect:false}},
-      scales:{{
-        x:weekendXAxis(),
-        yGmv:{{type:'linear',position:'left',
-          title:{{display:true,text:'24H GMV (USD)',font:{{size:12}}}},
-          grid:{{color:'rgba(0,0,0,.06)'}},
-          ticks:{{callback:v=>'$'+v.toLocaleString(),font:{{size:11}}}}, min:0}},
-        yROI:{{type:'linear',position:'right',
-          title:{{display:true,text:'ROI (x)',font:{{size:12}}}},
-          grid:{{drawOnChartArea:false}},
-          ticks:{{callback:v=>v+'x',font:{{size:11}}}}, min:0}},
-      }},
-      plugins:{{
-        legend:{{position:'top',labels:{{font:{{size:12}},usePointStyle:true,pointStyleWidth:12}}}},
-        tooltip:{{mode:'index',intersect:false,
-          callbacks:{{label:ctx=>{{
-            const v=ctx.parsed.y;
-            if(v===null||v===undefined) return null;
-            return ctx.dataset.yAxisID==='yGmv'
-              ? ctx.dataset.label+': $'+v.toLocaleString()
-              : ctx.dataset.label+': '+v+'x';
-          }}}}}},
-        datalabels:{{display:ctx=>ctx.dataset.yAxisID==='yROI',
-          formatter:v=>v!=null?v+'x':null,
-          color:'#059669', font:{{size:11,weight:'700'}},
-          anchor:'top', align:'top', offset:3,
-          backgroundColor:'rgba(255,255,255,0.85)', borderRadius:3,
-          padding:{{top:2,bottom:2,left:4,right:4}}}},
-      }},
-    }},
-  }});
-
-  if (dacSpecCostChart) dacSpecCostChart.destroy();
-  dacSpecCostChart = new Chart(document.getElementById('dacSpecCostChart'), {{
-    type: 'line',
-    data: {{ labels, dates: d.dates || [], datasets: [{{
-      label: 'DAC 成本', data: target.cost_series,
-      borderColor:'#4f46e5', backgroundColor:'rgba(79,70,229,0.07)', fill:true,
-      borderWidth:2.5, pointRadius:5, pointHoverRadius:7, tension:0.3, spanGaps:true,
-    }}] }},
-    options: {{
-      responsive:true, interaction:{{mode:'index',intersect:false}},
-      scales:{{
-        x:weekendXAxis(),
-        y:{{title:{{display:true,text:'DAC 成本 (USD)',font:{{size:12}}}},
-          ticks:{{callback:v=>'$'+v,font:{{size:11}}}}, min:0}},
-      }},
-      plugins:{{
-        legend:{{display:false}},
-        tooltip:{{callbacks:{{label:ctx=>ctx.parsed.y!=null?'DAC 成本: $'+ctx.parsed.y:null}}}},
-        datalabels:{{display:true, formatter:v=>v!=null?'$'+v:null,
-          color:'#4f46e5', font:{{size:11,weight:'700'}},
-          anchor:'top', align:'top', offset:3,
-          backgroundColor:'rgba(255,255,255,0.85)', borderRadius:3,
-          padding:{{top:2,bottom:2,left:4,right:4}}}},
-      }},
-    }},
-  }});
-}}
-
-// ── 交互 ────────────────────────────────────────────────────────────────────
-function selectProject(p){{selProject=p;renderProject();}}
-function selectCountry(c){{selCountry=c;renderCountry();}}
-function setCampMetric(m){{
-  campMetric=m;
-  syncCampMetricButtons();
-  if (activeTab === "project") renderCampaignForGroup(selProject, "project-camp-chart-area", "project", "点击上方项目卡片，查看该项目下的 Campaign 趋势");
-  if (activeTab === "country") renderCampaignForGroup(selCountry, "country-camp-chart-area", "country", "点击上方国家卡片，查看该国家下的 Campaign 趋势");
-}}
-
-function switchTab(name){{
-  const marketChange = name==="market" || activeTab==="market";
-  activeTab=name;
-  const names=["home","market","project","country","dau","dac","rebate","forecast"];
-  if(marketChange){{
-    if(period==="all") setFullRange();
-    else if(period!=="custom") setRangeToLast(Number(period));
-    setDateInputs();
-    if(name==="market" || location.hash==="#market")
-      history.replaceState(null,"",location.pathname+location.search+(name==="market"?"#market":""));
-  }}
-  document.querySelectorAll(".tab").forEach((t,i)=>t.classList.toggle("active",names[i]===name));
-  document.querySelectorAll(".panel").forEach(p=>p.classList.remove("active"));
-  document.getElementById("panel-"+name).classList.add("active");
-  const periodBar=document.querySelector(".period-bar");
-  if(periodBar) periodBar.style.display=name==="forecast"?"none":"flex";
-  // 切到某 tab 时重渲染：图表在隐藏面板里创建会塌成 0 宽，进入时需重画
-  if(name==="home") renderHome();
-  else if(name==="market") marketView.render();
-  else if(name==="project") renderProject();
-  else if(name==="country") renderCountry();
-  else if(name==="dau") renderDauCost();
-  else if(name==="dac") renderDac();
-  else if(name==="rebate") renderRebate();
-  else if(name==="forecast") resizeForecastFrame();
-}}
-
-function resizeForecastFrame(){{
-  const frame=document.getElementById("forecast-frame");
-  if(!frame || !frame.contentDocument) return;
-  const doc=frame.contentDocument;
-  const resize=()=>{{
-    const height=Math.max(
-      1200,
-      doc.documentElement ? doc.documentElement.scrollHeight : 0,
-      doc.body ? doc.body.scrollHeight : 0
-    );
-    frame.style.height=height+"px";
-  }};
-  resize();
-  if(!frame._forecastObserver && frame.contentWindow && frame.contentWindow.ResizeObserver){{
-    frame._forecastObserver=new frame.contentWindow.ResizeObserver(resize);
-    frame._forecastObserver.observe(doc.documentElement);
-  }}
-}}
-
-function renderAll(){{
-  if (activeTab==="market") return marketView.render();
-  renderHome();
-  renderProject();
-  renderCountry();
-}}
-
-// 默认进入过去 14 天；日期控件可扩展到最新 sheet 的最早日期
-setRangeToLast(14);
-setDateInputs();
-updatePeriodButtons();
-if (location.hash==="#market") switchTab("market");
-else renderAll();
+{dashboard_js}
 </script>
 </body>
 </html>"""

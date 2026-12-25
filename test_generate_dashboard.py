@@ -21,6 +21,27 @@ class Source:
 
 
 class DataSourceTests(unittest.TestCase):
+    def test_purchase_objective_is_not_a_country_code(self):
+        self.assertEqual(
+            dashboard.classify('AliExpress_rmkt_android_app_purchase_ROAS_1p1c_ENG', '06-US'),
+            ('country', '多国未拆分'))
+        self.assertEqual(
+            dashboard.classify('AliExpress_rmkt_android_app_GB_purchase_ROAS'),
+            ('country', 'GB'))
+
+    def test_campaign_detail_keeps_id_and_daily_gmv_through_rename(self):
+        rows = [dict(ds=day, cid='stable', name='android_app_GB_' + name, spend=amount,
+                     gmv=gmv) for day, name, amount, gmv in [
+                         ('20261221', 'original', 100, 560),
+                         ('20261223', 'latest', 40, 320)]]
+        bars = [s for s in dashboard.build_data(rows)['all']['camp_ds']['GB']
+                if s['type'] == 'bar']
+        self.assertEqual(len(bars), 1)
+        self.assertEqual(bars[0]['label'], 'GB_latest')
+        self.assertEqual(bars[0]['campaignId'], 'stable')
+        self.assertEqual(bars[0]['gmv'], [560, 320])
+        self.assertEqual(bars[0]['data'], [100, 40])
+
     def test_stale_spend_snapshot_rejected_before_mutating_rows(self):
         records = [{'ds': '20261216', 'cid': 'a', 'name': 'AliExpress_rmkt',
                     'source_sheet': '最新', 'spend': 100, 'gmv': 800}]
