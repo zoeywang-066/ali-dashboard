@@ -6,6 +6,7 @@
 """
 
 import html as html_lib
+import html.parser as html_parser
 import json
 import re
 import subprocess
@@ -1574,7 +1575,150 @@ def build_data(records):
     return result
 
 # ─── HTML ─────────────────────────────────────────────────────────────────────
+class MarketTable(html_parser.HTMLParser):
+    """Read only the date/region/country grid, not report summaries or scripts."""
+
+    def __init__(self):
+        super().__init__()
+        self.rows = []
+        self.inside = False
+        self.row = self.cell = None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "table":
+            self.inside = attrs.get("id") == "t3"
+        if not self.inside:
+            return
+        if tag == "tr":
+            self.row = (attrs, [])
+        elif self.row and tag in ("th", "td"):
+            self.cell = []
+            self.width = int(attrs.get("colspan", "1"))
+            if not 1 <= self.width <= 64:
+                raise ValueError("报表列宽异常")
+
+    def handle_data(self, data):
+        if self.cell is not None:
+            self.cell.append(data)
+
+    def handle_endtag(self, tag):
+        if not self.inside:
+            return
+        if tag in ("th", "td") and self.cell is not None:
+            self.row[1].extend(["".join(self.cell).strip()] * self.width)
+            self.cell = None
+        elif tag == "tr" and self.row:
+            self.rows.append(self.row)
+            self.row = None
+        elif tag == "table":
+            self.inside = False
+
+
+def parse_market_report(content):
+    parser = MarketTable()
+    parser.feed(content)
+    parser.close()
+    if len(parser.rows) < 3:
+        raise ValueError("未找到分天大盘表 t3")
+    groups, headers = [values for _, values in parser.rows[:2]]
+    if len(groups) != len(headers):
+        raise ValueError("大盘表头列数不一致")
+    # A repeated name (e.g. DAC成本) means a different thing in each group.
+    aliases = {"roi": "roi", "24hroi": "roi", "sessroi": "session",
+               "sessionroi": "session", "dac成本": "cost", "客单价": "aov",
+               "花费": "spend", "dac": "dac", "gmv": "gmv"}
+    idx = {}
+    for i, (g, h) in enumerate(zip(groups, headers)):
+        field = aliases.get("".join(h.lower().split()))
+        if g in ("Moloco", "大盘") and field:
+            idx[g, field] = i
+    metrics = ("roi", "cost", "aov", "session")
+    for group in ("Moloco", "大盘"):
+        for key in metrics[:3]:
+            if (group, key) not in idx:
+                raise ValueError(f"大盘表缺少 {group} {key}")
+    if ("Moloco", "spend") not in idx:
+        raise ValueError("报表缺少 Moloco 花费")
+
+    rows = []
+    seen = set()
+    for attrs, values in parser.rows[2:]:
+        ds = attrs.get("data-ds")
+        if not ds:  # Skip period averages.
+            continue
+        if len(values) != len(headers) or not re.fullmatch(r"\d{8}", ds):
+            raise ValueError(f"{ds} 列数或日期异常")
+        datetime.strptime(ds, "%Y%m%d")
+        region = attrs.get("data-region", "")
+        country = attrs.get("data-country", "")
+        if country and (not region or not re.fullmatch("[A-Z]{2,3}", country)):
+            raise ValueError(f"{ds} 国家与片区不匹配")
+        key = (ds, region, country)
+        if key in seen:
+            raise ValueError(f"{key} 报表行重复")
+        seen.add(key)
+
+        def number(g, k):
+            pos = idx.get((g, k))
+            if pos is None:
+                return None
+            raw = values[pos].replace(",", "").strip()
+            if raw in ("", "—", "-", "待启动", "N/A"):
+                return None
+            if not re.fullmatch(r"[+-]?\d+(?:\.\d+)?", raw):
+                raise ValueError(f"{ds} {g} {k} 非数值")
+            return float(raw)
+
+        rows.append(dict(ds=ds, region=region, country=country,
+                         tier=attrs.get("data-lvl", ""),
+                         spend=number("Moloco", "spend"), dac=number("Moloco", "dac"),
+                         gmv=number("Moloco", "gmv"),
+                         moloco={k: number("Moloco", k) for k in metrics},
+                         market={k: number("大盘", k) for k in metrics}))
+    if not rows or any((r["ds"], "", "") not in seen for r in rows):
+        raise ValueError("缺少日期汇总")
+    source = max(r["ds"] for r in rows)
+    for row in rows:
+        row["source"] = source
+    return rows
+
+
+MARKET_MARKER = '<script type="application/json" id="market-data">'
+
+
+def load_market_data(downloads, previous):
+    # Keep past dates even if the downloaded weekly reports have been archived.
+    merged = {}
+    def merge(rows):
+        for row in rows:
+            key = (row["ds"], row["region"], row["country"])
+            if key not in merged or row["source"] >= merged[key]["source"]:
+                merged[key] = row
+
+    if previous.exists():
+        with previous.open(encoding="utf-8") as f:
+            for line in f:
+                if line.startswith(MARKET_MARKER):
+                    merge(json.loads(line[len(MARKET_MARKER):].split("</script>", 1)[0]))
+                    break
+    files = [p for p in downloads.glob("*AE合作Moloco近期数据-v1.*.html")
+             if re.fullmatch(r"(?:\d+-)?AE合作Moloco近期数据-v1\.\d{8}(?: \(\d+\))?\.html", p.name)]
+    for path in sorted(files, key=lambda p: (p.stat().st_mtime_ns, p.name)):
+        try:
+            merge(parse_market_report(path.read_text(encoding="utf-8-sig")))
+        except (OSError, ValueError) as exc:
+            print(f"  [大盘] 跳过 {path.name}：{exc}", file=sys.stderr)
+    if files and not merged:
+        raise ValueError("无法读取大盘数据，保留原看板")
+    print(f"  [大盘] {len(files)} 份报告 · {len({k[0] for k in merged})} 天 · {len(merged)} 行")
+    return list(merged.values())
+
+
 def generate_html(data_json, all_signals_json, dac_json, dau_cost_json, rebate_json, forecast_srcdoc, generated_at):
+    market_data = load_market_data(DOWNLOADS, Path(OUTPUT_FILE))
+    market_json = json.dumps(market_data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).replace("<", "\\u003c")
+    market_panel = (REPO_DIR / "market.html").read_text(encoding="utf-8")
     return f"""<!DOCTYPE html>
 <html lang="zh">
 <head>
@@ -1745,6 +1889,7 @@ canvas{{max-height:340px}}
 
 <div class="topbar">
   <div class="tab active" onclick="switchTab('home')">首页</div>
+  <button type="button" class="tab" onclick="switchTab('market')">大盘监测</button>
   <div class="tab" onclick="switchTab('project')">项目视图</div>
   <div class="tab" onclick="switchTab('country')">国家视图</div>
   <div class="tab" onclick="switchTab('dau')">DAU成本</div>
@@ -1763,6 +1908,9 @@ canvas{{max-height:340px}}
     </div>
   </div>
 </div>
+
+{MARKET_MARKER}{market_json}</script>
+{market_panel}
 
 <!-- ══ 首页 ══ -->
 <div id="panel-home" class="panel active">
@@ -1977,12 +2125,17 @@ function inputToDs(v) {{
   return (v || "").replaceAll("-", "");
 }}
 
+function rangeDates() {{
+  return activeTab === "market" && marketView.dates.length ? marketView.dates : ALL_DATES;
+}}
+
 function setDateInputs() {{
+  const dates = rangeDates();
   const s = document.getElementById("date-start");
   const e = document.getElementById("date-end");
-  if (!s || !e || !ALL_DATES.length) return;
-  const min = dsToInput(ALL_DATES[0]);
-  const max = dsToInput(ALL_DATES[ALL_DATES.length - 1]);
+  if (!s || !e || !dates.length) return;
+  const min = dsToInput(dates[0]);
+  const max = dsToInput(dates[dates.length - 1]);
   [s, e].forEach(el => {{ el.min = min; el.max = max; }});
   s.value = dsToInput(dateStart);
   e.value = dsToInput(dateEnd);
@@ -1999,17 +2152,19 @@ function updatePeriodButtons() {{
 }}
 
 function setRangeToLast(n) {{
-  if (!ALL_DATES.length) return;
-  const endIdx = ALL_DATES.length - 1;
-  const startIdx = Math.max(0, ALL_DATES.length - Number(n));
-  dateStart = ALL_DATES[startIdx];
-  dateEnd = ALL_DATES[endIdx];
+  const dates = rangeDates();
+  if (!dates.length) return;
+  const endIdx = dates.length - 1;
+  const startIdx = Math.max(0, dates.length - Number(n));
+  dateStart = dates[startIdx];
+  dateEnd = dates[endIdx];
 }}
 
 function setFullRange() {{
-  if (!ALL_DATES.length) return;
-  dateStart = ALL_DATES[0];
-  dateEnd = ALL_DATES[ALL_DATES.length - 1];
+  const dates = rangeDates();
+  if (!dates.length) return;
+  dateStart = dates[0];
+  dateEnd = dates[dates.length - 1];
 }}
 
 function setCustomDateRange() {{
@@ -3369,8 +3524,16 @@ function setCampMetric(m){{
 }}
 
 function switchTab(name){{
+  const marketChange = name==="market" || activeTab==="market";
   activeTab=name;
-  const names=["home","project","country","dau","dac","rebate","forecast"];
+  const names=["home","market","project","country","dau","dac","rebate","forecast"];
+  if(marketChange){{
+    if(period==="all") setFullRange();
+    else if(period!=="custom") setRangeToLast(Number(period));
+    setDateInputs();
+    if(name==="market" || location.hash==="#market")
+      history.replaceState(null,"",location.pathname+location.search+(name==="market"?"#market":""));
+  }}
   document.querySelectorAll(".tab").forEach((t,i)=>t.classList.toggle("active",names[i]===name));
   document.querySelectorAll(".panel").forEach(p=>p.classList.remove("active"));
   document.getElementById("panel-"+name).classList.add("active");
@@ -3378,6 +3541,7 @@ function switchTab(name){{
   if(periodBar) periodBar.style.display=name==="forecast"?"none":"flex";
   // 切到某 tab 时重渲染：图表在隐藏面板里创建会塌成 0 宽，进入时需重画
   if(name==="home") renderHome();
+  else if(name==="market") marketView.render();
   else if(name==="project") renderProject();
   else if(name==="country") renderCountry();
   else if(name==="dau") renderDauCost();
@@ -3406,6 +3570,7 @@ function resizeForecastFrame(){{
 }}
 
 function renderAll(){{
+  if (activeTab==="market") return marketView.render();
   renderHome();
   renderProject();
   renderCountry();
@@ -3415,7 +3580,8 @@ function renderAll(){{
 setRangeToLast(14);
 setDateInputs();
 updatePeriodButtons();
-renderAll();
+if (location.hash==="#market") switchTab("market");
+else renderAll();
 </script>
 </body>
 </html>"""

@@ -1,0 +1,418 @@
+<style>
+.topbar button.tab{font-family:inherit;outline-offset:-3px;background:none;border-width:0 0 3px}
+.topbar .tab{padding-inline:16px}
+@media(max-width:1430px){
+  .topbar{flex-wrap:wrap}
+  .topbar .period-bar{border-top:1px solid #edf0f5;width:100%;justify-content:flex-end;flex-wrap:wrap}
+}
+@media(max-width:820px){
+  .topbar{padding:0 12px}
+  .topbar .tab{padding:10px 0;flex:0 0 25%;text-align:center;font-size:13px}
+  .topbar .period-bar{justify-content:center}
+  .topbar .pbtn{font-size:12px;padding:5px 10px}
+  .topbar .date-range-bar{margin:0;padding:0;border:0}
+  .topbar .date-input{min-width:0;width:131px}
+  .header{padding:12px 16px;flex-wrap:wrap;gap:4px}
+}
+#panel-market{--quiet:#536579;--teal:#087e77;--blue:#4f46da;--edge:#e0e6ee;font-size:13px;font-variant-numeric:tabular-nums}
+#panel-market [hidden]{display:none!important}
+#panel-market button,#panel-market select{cursor:pointer;font-family:inherit}
+#panel-market button:focus-visible,#panel-market select:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+#panel-market h2{font-size:19px;line-height:1.4}
+#panel-market h3{font-size:15px;line-height:1.5}
+#panel-market select{height:34px;color:#25364c;font-size:13px;padding:0 10px;border:1px solid #ccd5e2;border-radius:6px;background:white;max-width:100%}
+#panel-market .seg button{padding:7px 13px}
+.mk-line,.mk-tools,.mk-label{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.mk-line{justify-content:space-between}
+.mk-tools .mk-label{gap:7px}
+.mk-small,.mk-label,.mk-help{font-size:12px;color:var(--quiet);line-height:1.6}
+.mk-help{margin-top:6px}
+.mk-help summary{cursor:pointer;color:var(--blue);display:inline-block}
+.mk-help summary:before{content:'＋ ';font-weight:700}
+.mk-help[open] summary:before{content:'− '}
+.mk-help p{padding:6px 0;max-width:1040px}
+.mk-grid{display:grid;grid-template-columns:minmax(0,2.1fr) minmax(315px,1fr);gap:16px;margin:15px 0 23px}
+.mk-plot,.mk-alert,.mk-scroll{background:white;border:1px solid var(--edge);border-radius:8px;min-width:0}
+.mk-plot,.mk-alert{padding:17px 19px}
+.mk-facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:16px 0 14px}
+.mk-facts dt{font-size:12px;color:var(--quiet);margin-bottom:4px}
+.mk-facts dd{font-size:22px;font-weight:700;line-height:1.4;overflow-wrap:anywhere}
+.mk-facts dd small{font-size:13px;font-weight:500;color:var(--quiet)}
+.mk-facts .mk-daily{display:block;font-size:11px;font-weight:500;color:var(--quiet);margin-top:3px}
+.mk-key{display:inline-block;vertical-align:middle;width:18px;margin-right:5px;border-top:3px solid var(--blue)}
+.mk-key.market{border-top:3px dashed var(--teal)}
+.mk-graph{position:relative;height:218px}
+.mk-good{color:#047857}.mk-bad{color:#bf3f27}.mk-muted{color:#718096}
+.mk-alert .mk-small{margin-top:4px}
+.mk-alert-list{margin-top:13px}
+.mk-alert-row{display:grid;width:100%;grid-template-columns:1fr .88fr 1.1fr .8fr;gap:5px;text-align:right;padding:0 3px;align-items:center;font-size:12px;height:50px;border:0;border-top:1px solid #edf1f5;background:none;color:inherit;font-variant-numeric:tabular-nums}
+.mk-alert-row>:first-child{text-align:left}
+.mk-alert-row b{font-size:14px}
+.mk-alert-row strong{font-size:13px}
+.mk-alert-row small{display:block;color:var(--quiet);font-size:10px}
+.mk-alert-row:first-child{height:30px;color:var(--quiet);border:none;background:#f8fafc}
+.mk-alert-row:hover:not(:first-child),.mk-alert-row[aria-pressed=true]{background:#f0f2ff}
+.mk-empty{display:grid;align-content:center;text-align:center;min-height:152px;color:var(--quiet)}
+.mk-caption{margin:8px 0 10px;display:flex;align-items:center;justify-content:space-between;gap:5px 12px;flex-wrap:wrap}
+.mk-scroll{overflow:auto;max-height:580px;scrollbar-color:#bbc7d8 #f5f7fa}
+.mk-table{width:100%;border-spacing:0;font-size:12px;white-space:nowrap;text-align:right}
+.mk-table th,.mk-table td{background:white;border-bottom:1px solid #e9eef4;padding:10px 8px;min-width:54px;line-height:1.6}
+.mk-table th{position:sticky;top:0;z-index:2;background:#f7f9fc;color:#54667b;font-weight:500}
+.mk-table th.wk{font-weight:800;color:#122135}
+.mk-table .mk-name{position:sticky;left:0;z-index:1;min-width:102px;text-align:left;padding-left:14px}
+.mk-table th.mk-name{z-index:3}
+.mk-table td.mk-value{box-shadow:inset 1px 0 #ffffff85}
+.mk-table .mk-edge{border-right:1px solid var(--edge)}
+.mk-table .mk-selected td:not(.mk-value){background:#eeefff}
+.mk-table tr:hover td{box-shadow:inset 0 1px #a1a8e6,inset 0 -1px #a1a8e6}
+.mk-table button{background:transparent;border:0;color:inherit;font-weight:inherit;font-size:inherit;padding:0}
+.mk-table td button{color:#343eaf;font-weight:650;text-align:left;width:100%}
+.mk-table td button:hover{text-decoration:underline}
+.mk-table td.mk-name small{margin-left:6px;font-size:10px;font-weight:400;color:var(--quiet)}
+.mk-table td.mk-name button:after{content:'›';float:right;color:#8796ab;font-size:14px;line-height:1.2}
+.mk-table td.mk-value:hover{outline:1px solid #586bb2;outline-offset:-1px}
+.mk-table .mk-total td:not(.mk-value){background:#f2f6fa;font-weight:650}
+#mk-coverage{color:#43566a}
+#mk-meta{margin:10px 0 0}
+@media(max-width:1080px){
+  .mk-grid{grid-template-columns:1fr}
+  .mk-alert-row{height:46px}
+}
+@media(max-width:720px){
+  #panel-market{padding:16px 12px}
+  .mk-grid{gap:12px}
+  .mk-plot,.mk-alert{padding:13px}
+  .mk-facts{grid-template-columns:1fr 1fr}
+  .mk-facts dd{font-size:20px}
+  #panel-market .seg button{font-size:12px;padding:7px 9px}
+  #mk-metrics{width:100%}
+  #mk-metrics button{flex:auto;white-space:nowrap;padding-inline:4px!important}
+  .mk-tools{gap:8px}
+  .mk-graph{height:200px}
+  .mk-table .mk-name{min-width:88px;padding-left:8px}
+}
+</style>
+<div id="panel-market" class="panel">
+  <div class="mk-line">
+    <div>
+      <h2>客户大盘监测</h2>
+      <div id="mk-coverage" class="mk-small"></div>
+    </div>
+    <div class="mk-tools">
+      <label class="mk-label">片区<select id="mk-region" aria-label="片区"></select></label>
+      <label class="mk-label">国家<select id="mk-country" aria-label="国家"></select></label>
+      <div class="seg" id="mk-metrics" role="group" aria-label="监测指标">
+        <button data-key="roi">24H ROI</button><button data-key="cost">DAC 成本</button><button data-key="aov">客单价</button><button data-key="session">Session ROI</button>
+      </div>
+    </div>
+  </div>
+  <details class="mk-help">
+    <summary>客户报表口径 · 与首页实际消耗口径不同</summary>
+    <p>来源：客户「Moloco vs 大盘」。Moloco 的花费、成交归属及各项比值均按客户原报表展示，花费可能已扣除返点；首页按 Moloco 本地日期实际消耗计算。大盘只提供比值，平台与片区采用客户每日汇总，不平均各国 ROI。24H ROI 与 Session ROI 归因窗口不同。相对大盘 = Moloco 值 ÷ 大盘值 − 1，按展示值计算，可能与原表未取整差值略有不同。DAC 成本越低越好，其他指标越高越好。待启动、缺报和不可比值不计入对比。重点、常规、长尾为客户按大盘花费划分的国家级别。</p>
+  </details>
+  <div id="mk-nodata" class="mk-empty" hidden></div>
+  <div id="mk-body">
+    <div class="mk-grid">
+      <section class="mk-plot">
+        <div class="mk-line"><h3 id="mk-title"></h3><span class="mk-small" id="mk-asof"></span></div>
+        <dl id="mk-facts" class="mk-facts"></dl>
+        <div class="mk-graph"><canvas id="mk-trend" role="img"></canvas><div class="mk-empty" id="mk-no-metric" hidden></div></div>
+      </section>
+      <section class="mk-alert">
+        <div class="mk-line"><h3 id="mk-flag-title">落后大盘的国家</h3><span class="mk-small" id="mk-flag-date"></span></div>
+        <div class="mk-small" id="mk-flag-scope"></div>
+        <div class="mk-alert-list" id="mk-alerts"></div>
+      </section>
+    </div>
+    <section>
+      <div class="mk-line">
+        <div class="mk-tools">
+          <h3 id="mk-table-title">分天对比</h3>
+          <div class="seg" id="mk-levels" role="group" aria-label="对比维度">
+            <button data-key="region">片区</button><button data-key="country">国家</button>
+          </div>
+        </div>
+        <div class="mk-tools">
+          <label class="mk-label" id="mk-tier-wrap">级别<select id="mk-tier" aria-label="国家级别">
+            <option value="">全部级别</option><option>重点</option><option>常规</option><option>长尾</option>
+          </select></label>
+          <label class="mk-label"><input type="checkbox" id="mk-lag">仅看当日落后</label>
+          <div class="seg" id="mk-modes" role="group" aria-label="分天数值">
+            <button data-key="market">客户大盘</button><button data-key="moloco">Moloco</button><button data-key="gap">相对大盘</button>
+          </div>
+        </div>
+      </div>
+      <div class="mk-caption mk-small"><span id="mk-breakdown"></span><span id="mk-legend"></span></div>
+      <div class="mk-scroll" tabindex="0" role="region" aria-label="分天数据">
+        <table class="mk-table" id="mk-table"></table>
+      </div>
+      <div id="mk-meta" class="mk-small"></div>
+    </section>
+  </div>
+</div>
+<script>
+const marketView = (() => {
+  const el = id => document.getElementById('mk-'+id);
+  const rows = JSON.parse(document.getElementById('market-data').textContent);
+  const reports = [...new Set(rows.map(r => r.ds))].sort();
+  const dates = [];
+  if (reports.length) {
+    const timestamp = s => Date.UTC(+s.slice(0,4), +s.slice(4,6)-1, +s.slice(6));
+    const end = timestamp(reports.at(-1));
+    for (let t=timestamp(reports[0]); t<=end; t+=86400000)
+      dates.push(new Date(t).toISOString().slice(0,10).replaceAll('-',''));
+  }
+  const metrics = {roi:'24H ROI',cost:'DAC 成本',aov:'客单价',session:'Session ROI'};
+  const md = s => s.slice(4,6)+'/'+s.slice(6);
+  const valid = Number.isFinite;
+  const usd = v => valid(v) ? '$'+v.toLocaleString('en-US') : '—';
+  const pct = v => valid(v) ? (v>0?'+':'')+(v*100).toFixed(1)+'%' : '—';
+  const byDay = new Map();
+  const regionList = new Set();
+  const countryMap = new Map();
+  const seriesKey = (region,country) => region+'|'+country;
+  for(const row of rows){
+    const key = seriesKey(row.region,row.country);
+    if (!byDay.has(key)) byDay.set(key,new Map());
+    byDay.get(key).set(row.ds,row);
+    if (row.region) regionList.add(row.region);
+    if (row.country) countryMap.set(row.country,row.region);
+  }
+  let metric='roi', mode='market', level='region', region='', country='';
+  let selectedDates=[], asof='', chart=null, order='spend', direction=-1;
+  const gap = (r) => r && valid(r.moloco[metric]) && r.market[metric]>0
+    ? r.moloco[metric]/r.market[metric]-1 : null;
+  const score = g => valid(g) ? (metric==='cost'?-g:g) : null;
+  const tone = g => score(g)<0 ? 'mk-bad' : score(g)>0 ? 'mk-good' : '';
+  function val(v){
+    if (!valid(v)) return '—';
+    return metric==='roi' || metric==='session' ? v.toFixed(1)+'×' : '$'+v.toFixed(metric==='cost'?2:1);
+  }
+  function series(r,c){
+    const days=byDay.get(seriesKey(r,c));
+    const points=selectedDates.map(d=>days?.get(d));
+    const latest=days?.get(asof);
+    const present=points.filter(Boolean);
+    const amounts=present.map(p=>p.spend).filter(valid);
+    const comparable=points.map(gap).filter(valid);
+    let streak=0;
+    for (let i=points.length-1;i>=0 && score(gap(points[i]))<0;i--) streak++;
+    return {r,c,points,latest,name:c||r||'全平台',tier:present.at(-1)?.tier||'',
+      spend:amounts.length ? amounts.reduce((a,b)=>a+b,0) : null,
+      market:latest?.market[metric],moloco:latest?.moloco[metric],gap:gap(latest),
+      streak,days:comparable.length,wins:comparable.filter(g=>score(g)>0).length,
+      coverage:present.filter(p=>valid(p.market[metric])).length};
+  }
+  function options(id,keys,all,value){
+    const field=el(id);
+    field.replaceChildren(new Option(all,''));
+    keys.forEach(key=>field.add(new Option(key,key)));
+    field.value=value;
+  }
+  function mark(id,key){
+    el(id).querySelectorAll('button').forEach(b=>{
+      b.classList.toggle('active',b.dataset.key===key);
+      b.setAttribute('aria-pressed',String(b.dataset.key===key));
+    });
+  }
+  function draw(focus){
+    const place=country ? region+' / '+country : region||'全平台';
+    el('title').textContent=place+' · '+metrics[metric]+' 趋势';
+    el('asof').textContent=md(asof)+' 当日值 · '+(metric==='cost'?'越低越好':'越高越好');
+    const prevIndex=selectedDates.indexOf(asof)-1;
+    const prev=focus.points[prevIndex];
+    const change=key=>{
+      const prior=prev?.[key][metric];
+      return valid(focus[key]) && prior>0 ? '较前日 '+pct(focus[key]/prior-1) : '';
+    };
+    const delta=valid(focus.gap)&&valid(gap(prev)) ? (focus.gap-gap(prev))*100 : null;
+    const label=(caption,number,detail,style='')=>'<div><dt>'+caption+'</dt><dd class="'+style+'">'+number+
+      (detail?'<small class="mk-daily">'+detail+'</small>':'')+'</dd></div>';
+    el('facts').innerHTML=label('<i class="mk-key market"></i>客户大盘',val(focus.market),change('market'))+
+      label('<i class="mk-key"></i>Moloco',val(focus.moloco),change('moloco'))+
+      label('相对大盘',pct(focus.gap),valid(delta)?'较前日 '+(delta>0?'+':'')+delta.toFixed(1)+' 个百分点':'',tone(focus.gap))+
+      label('优于大盘 / 可比天数',focus.days ? focus.wins+' <small>/ '+focus.days+' 天</small>':'—',
+        focus.days?'占比 '+(100*focus.wins/focus.days).toFixed(0)+'%':'');
+    if (chart) {chart.destroy();chart=null;}
+    const canvas=el('trend');
+    const data = (label,key,color,dash) => ({
+      label,data:focus.points.map(p=>p?.[key][metric]??null),borderColor:color,
+      backgroundColor:color,borderWidth:2.5,borderDash:dash,pointRadius:selectedDates.length>35?1.8:3.3,
+      pointHoverRadius:5,pointBorderWidth:1.5,pointBorderColor:'#fff',spanGaps:false,
+    });
+    const datasets=[data('Moloco','moloco','#4f46da',[]),data('客户大盘','market','#087e77',[6,4])];
+    const hasValues=datasets.some(ds=>ds.data.some(valid));
+    canvas.hidden=!hasValues;
+    canvas.setAttribute('aria-label',el('title').textContent);
+    el('no-metric').hidden=hasValues;
+    el('no-metric').textContent='当前范围没有'+metrics[metric]+'数据';
+    if(!hasValues) return;
+    chart=new Chart(canvas,{
+      type:'line',data:{labels:selectedDates.map(md),dates:selectedDates,datasets},
+      options:{
+        animation:false,responsive:true,maintainAspectRatio:false,
+        interaction:{mode:'index',intersect:false},
+        scales:{
+          x:{...weekendXAxis(),grid:{display:false},ticks:{...weekendXAxis().ticks,
+            maxRotation:0,maxTicksLimit:canvas.parentElement.clientWidth<520?6:14}},
+          y:{beginAtZero:true,grace:'12%',grid:{color:'#edf1f6'},border:{display:false},
+             ticks:{maxTicksLimit:6,color:'#64748b',callback:v=>val(v)}}
+        },
+        plugins:{
+          legend:{display:false},datalabels:{display:false},
+          tooltip:{padding:11,callbacks:{
+            title:items=>dsToInput(selectedDates[items[0].dataIndex]),
+            label:ctx=>ctx.dataset.label+'  '+val(ctx.raw),
+            afterBody:items=>{
+              const p=focus.points[items[0].dataIndex];
+              return ['相对大盘  '+pct(gap(p)),'Moloco 花费  '+usd(p?.spend),
+                'GMV  '+usd(p?.gmv)+'    DAC  '+(p?.dac??'—')];
+            }
+          }}
+        }
+      }
+    });
+  }
+  function alerts(items){
+    const flagged=items.filter(x=>x.latest?.spend>0 && score(x.gap)<0)
+      .sort((a,b)=>b.latest.spend-a.latest.spend);
+    el('flag-date').textContent=md(asof)+' · '+flagged.length+' 个';
+    el('flag-scope').textContent=(region||'全部片区')+' · 按当日花费排序，最多 5 个';
+    if(!flagged.length){
+      const canCompare=items.some(x=>valid(x.gap)&&x.latest?.spend>0);
+      el('alerts').innerHTML='<div class="mk-empty">'+(canCompare?'有消耗的可比国家均未落后':'当日暂无有消耗的可比国家')+'</div>';
+      return;
+    }
+    el('alerts').innerHTML='<div class="mk-alert-row"><span>国家</span><span>花费</span><span>相对大盘</span><span>连续落后</span></div>'+
+      flagged.slice(0,5).map(x=>'<button type="button" class="mk-alert-row" data-country="'+escHtml(x.c)+
+      '" aria-pressed="'+(x.c===country)+'" title="Moloco '+val(x.moloco)+' / 大盘 '+val(x.market)+'">'+
+      '<span><b>'+escHtml(x.c)+'</b><small>'+escHtml(x.r)+'</small></span><span>'+usd(x.latest.spend)+
+      '</span><strong class="mk-bad">'+pct(x.gap)+'</strong><span>'+x.streak+' 天</span></button>').join('');
+  }
+  function tiles(x){
+    const values=x.points.map(p=>mode==='gap'?gap(p):p?.[mode][metric]);
+    const observed=values.filter(valid);
+    const lo=Math.min(...observed), hi=Math.max(...observed);
+    return values.map((v,i)=>{
+      const p=x.points[i], day=selectedDates[i];
+      const note=dsToInput(day)+' · '+x.name+' · '+metrics[metric]+(p?
+        '\n客户大盘 '+val(p.market[metric])+'  |  Moloco '+val(p.moloco[metric])+'  |  相对大盘 '+pct(gap(p))+
+        '\nMoloco 花费 '+usd(p.spend)+'  |  GMV '+usd(p.gmv)+'  |  DAC '+(p.dac??'—')+
+        '\n来源：'+dsToInput(p.source)+' 客户报表':' · 无记录');
+      let bg='#f8fafc';
+      if(valid(v)){
+        if(mode==='gap'){
+          const rgb=score(v)<0?'220,76,40':'5,150,105';
+          bg='rgba('+rgb+','+Math.min(Math.abs(v)*.46,.25)+')';
+        }else{
+          const pctRank=hi===lo?0.25:(v-lo)/(hi-lo);
+          bg='rgba('+(mode==='market'?'13,148,136':'99,102,241')+','+(.04+pctRank*.23)+')';
+        }
+      }
+      return '<td class="mk-value '+(mode==='gap'?tone(v):'')+'" title="'+escHtml(note)+'" style="background:'+bg+'">'+
+        (mode==='gap'?pct(v):val(v))+'</td>';
+    }).join('');
+  }
+  function table(regions,countries,resetScroll){
+    const isRegion=level==='region';
+    el('tier-wrap').hidden=isRegion;
+    const tier=el('tier').value;
+    const items=(isRegion?regions:countries).filter(x=>
+      (isRegion||!tier||x.tier===tier) && (!el('lag').checked||score(x.gap)<0));
+    items.sort((a,b)=>{
+      if(order==='name') return direction*a.name.localeCompare(b.name,'zh');
+      if(!valid(a[order])||!valid(b[order])) return Number(valid(b[order]))-Number(valid(a[order]));
+      return direction*(a[order]-b[order]);
+    });
+    el('table-title').textContent=metrics[metric]+' 分天对比';
+    el('breakdown').textContent=(isRegion?'全部片区':(region||'全部片区')+' · 国家')+
+      ' · '+items.length+' 项 · 花费为区间合计，左侧指标为 '+md(asof)+' 当日值';
+    el('legend').textContent=mode==='gap'?'绿色优于大盘 · 红色落后大盘 · 成本越低越好':
+      (mode==='market'?'客户大盘':'Moloco')+' · 同行颜色越深，数值越高';
+    const head=(key,txt,style='')=>'<th class="'+style+'" aria-sort="'+
+      (key===order?(direction===1?'ascending':'descending'):'none')+'"><button data-sort="'+key+'">'+txt+
+      (key===order?(direction===1?' ↑':' ↓'):'')+'</button></th>';
+    const datesHead=selectedDates.map(ds=>'<th class="'+(isWeekendDs(ds)?'wk':'')+'">'+md(ds)+'</th>').join('');
+    const row=(x,total=false)=>{
+      const selected=!total && (isRegion?x.r===region:x.c===country);
+      return '<tr class="'+(total?'mk-total':selected?'mk-selected':'')+'"><td class="mk-name">'+
+        '<button title="查看趋势" data-region="'+escHtml(x.r)+'" data-country="'+escHtml(x.c)+
+        '">'+escHtml(x.name)+(x.tier?'<small>'+escHtml(x.tier)+'</small>':'')+'</button></td>'+
+        '<td>'+usd(x.spend)+'</td><td>'+val(x.market)+'</td><td>'+val(x.moloco)+'</td>'+
+        '<td class="mk-edge '+tone(x.gap)+'">'+pct(x.gap)+'</td>'+tiles(x)+'</tr>';
+    };
+    const total=series(isRegion?'':region,'');
+    const html='<thead><tr>'+head('name',isRegion?'片区':'国家','mk-name')+head('spend','报表花费')+
+      head('market','大盘')+head('moloco','Moloco')+head('gap','相对大盘','mk-edge')+datesHead+'</tr></thead><tbody>'+
+      ((!el('lag').checked&&(isRegion||!tier))?row(total,true):'')+
+      items.map(x=>row(x)).join('')+(items.length?'':'<tr><td colspan="'+(5+selectedDates.length)+'" style="text-align:left">暂无符合条件的数据</td></tr>')+'</tbody>';
+    el('table').innerHTML=html;
+    const box=el('table').parentElement;
+    if(resetScroll) {box.scrollTop=0;box.scrollLeft=0;}
+  }
+  function render(resetScroll=true){
+    const reportDays=reports.filter(d=>d>=dateStart && d<=dateEnd);
+    asof=reportDays.at(-1);
+    selectedDates=dates.filter(d=>d>=dateStart && d<=dateEnd);
+    const keys=[...countryMap.keys()].sort();
+    options('region',[...regionList],'全部片区',region);
+    options('country',keys.filter(k=>!region||countryMap.get(k)===region),'全部国家',country);
+    mark('metrics',metric);mark('levels',level);mark('modes',mode);
+    el('coverage').textContent=reports.length?
+      '最新报表 '+dsToInput(reports.at(-1))+' · 所选范围有 '+reportDays.length+' 天报表':'未导入客户报表';
+    el('body').hidden=!asof;
+    el('nodata').hidden=!!asof;
+    if(!asof){
+      el('nodata').textContent=reports.length?'所选日期无客户报表 · 可用日期 '+dsToInput(reports[0])+' 至 '+dsToInput(reports.at(-1)):'暂无大盘数据';
+      return;
+    }
+    const focus=series(region,country);
+    const regions=[...regionList].map(r=>series(r,''));
+    const countries=keys.filter(k=>!region||countryMap.get(k)===region)
+      .map(k=>series(countryMap.get(k),k)).filter(x=>x.points.some(Boolean));
+    draw(focus);
+    alerts(countries);
+    table(regions,countries,resetScroll);
+    const gaps=selectedDates.filter(d=>!reportDays.includes(d));
+    el('meta').textContent='选中市场 · 大盘有数 '+focus.coverage+' 天，双方可比 '+focus.days+
+      ' 天。连续落后仅统计所选日期内的连续自然日。空白或「—」为缺报、缺值或不可比。'+
+      (gaps.length?'缺报 '+gaps.length+' 天：'+gaps.slice(0,7).map(md).join('、')+(gaps.length>7?' 等':'')+'。':'');
+  }
+  function select(r,c,scroll){
+    region=r;
+    country=c;
+    level=r?'country':'region';
+    el('tier').value='';
+    el('lag').checked=false;
+    render();
+    if(scroll) document.getElementById('panel-market').scrollIntoView({block:'start'});
+  }
+  el('region').onchange=e=>select(e.target.value,'',false);
+  el('country').onchange=e=>select(countryMap.get(e.target.value)||region,e.target.value,false);
+  el('tier').onchange=el('lag').onchange=()=>render();
+  el('alerts').onclick=e=>{
+    const b=e.target.closest('button');
+    if(b) select(countryMap.get(b.dataset.country),b.dataset.country,true);
+  };
+  el('table').onclick=e=>{
+    const b=e.target.closest('button');
+    if(!b) return;
+    if(b.dataset.sort){
+      direction=order===b.dataset.sort?-direction:b.dataset.sort==='name'?1:-1;
+      order=b.dataset.sort;
+      render(false);
+    }else select(b.dataset.region,b.dataset.country,true);
+  };
+  for(const id of ['metrics','levels','modes']){
+    el(id).onclick=e=>{
+      const k=e.target.dataset.key;
+      if(!k) return;
+      if(id==='metrics') metric=k;
+      if(id==='levels') level=k;
+      if(id==='modes') mode=k;
+      render(id!=='modes');
+    };
+  }
+  return {render,dates};
+})();
+</script>
